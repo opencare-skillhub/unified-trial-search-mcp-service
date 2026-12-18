@@ -38,7 +38,7 @@ export const TOOL_SCHEMAS: ToolSchema[] = [
     description:
       '在多个已配置来源中检索临床试验并合并结果。响应包含每个来源的终态（statuses）与覆盖状况（coverage）：' +
       '只有 SUCCESS/NO_RESULTS 的来源才算真正查询过；其它状态的缺失不得解读为“不存在相关试验”。' +
-      '离线来源（chictr_pancreatic_archive、xyb_chinadrugtrials_archive）在 statuses[].freshness.dataCutoff ' +
+      '离线来源（chictr_pancreatic_archive、xyb_chinadrugtrials_archive、research_cancer_snapshots）在 statuses[].freshness.dataCutoff ' +
       '给出数据截止日：该日期之后登记的试验在这些来源中不可见，绝不能据此判定“不存在”。',
     inputSchema: {
       type: 'object',

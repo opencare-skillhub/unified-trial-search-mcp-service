@@ -199,7 +199,9 @@ export class CtgovAdapter {
     if (query.keywords?.length) termParts.push(...query.keywords.map((k) => k.trim()).filter(Boolean));
     if (query.terms?.trim()) termParts.push(query.terms.trim());
     if (query.phase?.length) {
-      termParts.push(query.phase.map((p) => p.trim()).filter(Boolean).join(' OR '));
+      const phases = query.phase.map((p) => p.trim()).filter(Boolean);
+      if (phases.length === 1) termParts.push(phases[0]!);
+      else if (phases.length > 1) termParts.push(`(${phases.join(' OR ')})`);
     }
     if (termParts.length) params.set('query.term', termParts.join(' '));
 
@@ -212,10 +214,16 @@ export class CtgovAdapter {
       params.set('filter.overallStatus', query.status.map(mapStatusToken).join(','));
     }
 
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
     if (query.startDateFrom || query.startDateTo) {
-      const from = query.startDateFrom?.trim() || 'MIN';
-      const to = query.startDateTo?.trim() || 'MAX';
-      params.set('filter.advanced', `AREA[StartDate]RANGE[${from},${to}]`);
+      const rawFrom = query.startDateFrom?.trim();
+      const rawTo = query.startDateTo?.trim();
+      const from = rawFrom && dateRe.test(rawFrom) ? rawFrom : undefined;
+      const to = rawTo && dateRe.test(rawTo) ? rawTo : undefined;
+      if ((rawFrom && !from) || (rawTo && !to)) {
+        throw new AdapterError('FAILED', 'INVALID_DATE_RANGE', '日期范围格式无效，请使用 YYYY-MM-DD。');
+      }
+      params.set('filter.advanced', `AREA[StartDate]RANGE[${from ?? 'MIN'},${to ?? 'MAX'}]`);
     }
 
     if (!params.has('query.term') && !params.has('query.cond') && !params.has('query.locn') && !params.has('filter.overallStatus')) {
@@ -241,7 +249,8 @@ export class CtgovAdapter {
       }
     }
 
-    const truncated = totalCount !== undefined && totalCount > records.length;
+    const hasNextPage = Boolean(payload['nextPageToken']);
+    const truncated = (totalCount !== undefined && totalCount > records.length) || hasNextPage;
     return {
       records,
       rowsReturned: totalCount ?? records.length,
@@ -254,7 +263,7 @@ export class CtgovAdapter {
         apiVersion: 'v2',
         totalCount: totalCount ?? null,
         returned: records.length,
-        hasNextPage: Boolean(payload['nextPageToken']),
+        hasNextPage,
       },
     };
   }

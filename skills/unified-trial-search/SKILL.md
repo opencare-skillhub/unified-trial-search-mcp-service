@@ -21,7 +21,7 @@ Use this skill whenever the user asks to search, screen, verify, or compare clin
    - Site proximity filtering (`--lat`, `--lon`, `--distance`)
    - Pre-split `inclusion_criteria` / `exclusion_criteria` or normalized CenterWatch `condition_id`
    - WCG `featured_trial` listings
-   Use the `centerwatch-trials` Python CLI (`tools/centerwatch-cli/` or standalone `/Users/qinxiaoqiang/Downloads/centerwatch-cli/`). Remember: CenterWatch mirrors CT.gov (~99.996% carry `nct_id`) and does **not** replace ChiCTR or ChinaDrugTrials.
+   Use the `centerwatch-trials` Python CLI (`tools/centerwatch-cli/` or installed `centerwatch-cli`). Remember: CenterWatch mirrors CT.gov (~99.996% carry `nct_id`) and does **not** replace ChiCTR or ChinaDrugTrials.
 
 3. **Bulk CDE Scraping / New Keyword Archive -> `china-drug-trials-skills`**
    Only when the user explicitly wants to build a new offline CDE keyword package or download bulk Word/HTML records.

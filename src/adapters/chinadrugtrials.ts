@@ -255,6 +255,7 @@ export class ChinaDrugTrialsAdapter {
   private rememberRowId(row: ParsedRow): void {
     const regNo = row.regNo?.trim().toUpperCase();
     if (!regNo || !row.id) return;
+    this.idCache.delete(regNo);
     if (this.idCache.size >= ID_CACHE_MAX) {
       const oldest = this.idCache.keys().next().value;
       if (oldest) this.idCache.delete(oldest);

@@ -2,12 +2,11 @@
 set -euo pipefail
 
 # Sync tools/centerwatch-cli and skills/centerwatch-trials into standalone repo
-# /Users/qinxiaoqiang/Downloads/centerwatch-cli
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_CLI="${ROOT_DIR}/tools/centerwatch-cli"
 SRC_SKILL="${ROOT_DIR}/skills/centerwatch-trials"
-DEST_DIR="${1:-/Users/qinxiaoqiang/Downloads/centerwatch-cli}"
+DEST_DIR="${1:-${ROOT_DIR}/../centerwatch-cli}"
 
 mkdir -p "${DEST_DIR}/skills/centerwatch-trials"
 

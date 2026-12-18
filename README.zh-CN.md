@@ -534,9 +534,9 @@ UNIFIED_TRIAL_TEST_CHICTR_CORPUS=/path/to/chictr_pancreatic.db npm test
   在测试进程之外重新校验构建产物的 schema，任何工具属性一旦允许调用方指定端点、路径、
   超时或凭证，即判定构建失败。
 
-## 卵巢癌研究快照（非服务语料）
+## 卵巢癌研究快照（已接入 `research_cancer_snapshots`）
 
-设计阶段另有2026年卵巢癌相关登记资料库：[`research/ovarian-cancer/README.md`](research/ovarian-cancer/README.md)。包含 ClinicalTrials.gov 指定查询集，以及覆盖不完整、已显式标注的 ChiCTR/ChinaDrugTrials 记录。该库不属于当前 MCP 六源注册表，也未集成进在线适配器；部分来源返回 0 条不能被表述为“没有试验”。
+设计阶段另有 2026 年多癌种研究快照（含卵巢癌、宫颈癌、结直肠癌、食管癌、胃癌），现已作为只读离线通道 `research_cancer_snapshots` 接入 MCP 八源注册表（通过 `--research-snapshots <目录>` 挂载）；其中部分癌种的 ChiCTR/ChinaDrugTrials 记录为非全量抽样，返回 0 条不能表述为“没有试验”。
 
 ## 已知数据注意事项
 

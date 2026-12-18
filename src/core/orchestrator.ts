@@ -112,7 +112,7 @@ function baseConclusion(
     coverage: {
       scope: descriptor.scope,
       zeroResultMeaning: descriptor.zeroResultMeaning,
-      indexOrArchiveOnly: descriptor.kind !== 'mcp' || descriptor.freshness !== 'cached_network',
+      indexOrArchiveOnly: ['offline_archive', 'local_index', 'controlled_session_archive'].includes(descriptor.freshness),
     },
     completeness: {
       isLowerBound: Boolean(descriptor.isLowerBound),

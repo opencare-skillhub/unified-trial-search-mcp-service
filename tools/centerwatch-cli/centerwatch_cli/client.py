@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -13,7 +14,17 @@ from typing import Any, Callable
 
 BASE_URL = "https://www.centerwatch.com/api-ctls/trials"
 DEFAULT_TIMEOUT_SEC = 20.0
-DEFAULT_DELAY_SEC = float(os.environ.get("CENTERWATCH_DELAY_SEC", "0.5"))
+
+
+def _parse_default_delay() -> float:
+    raw = os.environ.get("CENTERWATCH_DELAY_SEC", "0.5")
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 0.5
+
+
+DEFAULT_DELAY_SEC = _parse_default_delay()
 MAX_PAGES_CAP = 5
 MAX_RETRIES = 3
 
@@ -295,7 +306,10 @@ class CenterWatchClient:
             try:
                 with self._opener(req, timeout=self.timeout_sec) as resp:
                     raw = resp.read().decode("utf-8")
-                    return json.loads(raw)
+                    parsed = json.loads(raw)
+                    if not isinstance(parsed, dict):
+                        raise CenterWatchError(f"Expected JSON object from CenterWatch {url}")
+                    return parsed
             except urllib.error.HTTPError as exc:
                 last_err = exc
                 if exc.code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES:
@@ -311,12 +325,13 @@ class CenterWatchClient:
                     f"CenterWatch HTTP {exc.code} on {method} {url}: {body or exc.reason}",
                     status_code=exc.code,
                 ) from exc
-            except urllib.error.URLError as exc:
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
                 last_err = exc
                 if attempt < MAX_RETRIES:
                     self._sleep(max(self.delay_sec, 0.5) * (2**attempt))
                     continue
-                raise CenterWatchError(f"CenterWatch network error on {method} {url}: {exc.reason}") from exc
+                reason = getattr(exc, "reason", None) or str(exc)
+                raise CenterWatchError(f"CenterWatch network error on {method} {url}: {reason}") from exc
             except json.JSONDecodeError as exc:
                 raise CenterWatchError(f"Invalid JSON from CenterWatch {url}: {exc}") from exc
 
@@ -324,6 +339,8 @@ class CenterWatchClient:
 
     def search(self, params: SearchParams) -> dict[str, Any]:
         """Execute a bounded search (capped at MAX_PAGES_CAP pages)."""
+        start_page = max(1, params.page)
+        effective_size = max(1, min(params.size, 50))
         pages_to_fetch = max(1, min(params.max_pages, MAX_PAGES_CAP))
         all_results: list[dict[str, Any]] = []
         total_results = 0
@@ -331,7 +348,8 @@ class CenterWatchClient:
         truncated_by_cap = params.max_pages > MAX_PAGES_CAP
 
         for offset_page in range(pages_to_fetch):
-            page_params = SearchParams(**{**params.__dict__, "page": params.page + offset_page})
+            current_page = start_page + offset_page
+            page_params = SearchParams(**{**params.__dict__, "page": current_page, "size": effective_size})
             body = build_search_body(page_params)
             raw = self._request_json("POST", "search", body)
             hits_obj = raw.get("hits", {})
@@ -344,7 +362,7 @@ class CenterWatchClient:
                 if "inner_hits" in hit:
                     src["inner_hits"] = hit["inner_hits"]
                 all_results.append(src)
-            if not hits or (params.page + offset_page) * page_params.size >= total_results:
+            if not hits or current_page * effective_size >= total_results:
                 break
 
         return {
@@ -352,7 +370,7 @@ class CenterWatchClient:
             "overlap_notice": "CenterWatch CTLS mirrors ClinicalTrials.gov (~99.996% carry nct_id); does not replace ChiCTR/CDE.",
             "total_results": total_results,
             "returned": len(all_results),
-            "page": params.page,
+            "page": start_page,
             "pages_fetched": pages_fetched,
             "truncated": len(all_results) < total_results,
             "cap_applied": truncated_by_cap,

@@ -599,11 +599,18 @@ test('ctgov: maps API v2 studies, handles 429 rate limits, and 404 detail as NO_
     },
   });
 
-  const searchRes = await adapter.search({ keyword: 'pancreatic', isChina: true, limit: 5 }, silentCtx(emptyPaths));
+  const searchRes = await adapter.search(
+    { keyword: 'pancreatic', phase: ['PHASE2', 'PHASE3'], isChina: true, limit: 5 },
+    silentCtx(emptyPaths),
+  );
   assert.equal(searchRes.records.length, 1);
   assert.equal(searchRes.records[0].sourceRecordId, 'NCT05547074');
   assert.equal(searchRes.records[0].registryNumbers?.[0]?.value, 'NCT05547074');
   assert.ok(requestedUrl.includes('query.locn=China'));
+  assert.ok(requestedUrl.includes('(PHASE2+OR+PHASE3)') || requestedUrl.includes('%28PHASE2+OR+PHASE3%29'));
+
+  const status = await adapter.getStatus(silentCtx(emptyPaths));
+  assert.equal(status.coverage.indexOrArchiveOnly, false);
 
   await assert.rejects(
     () => adapter.search({ keyword: 'rate-limit' }, silentCtx(emptyPaths)),
@@ -631,7 +638,7 @@ test('research snapshots: reads both V1 and V2 schemas and blocks traversal ids'
 
     await fs.writeFile(
       path.join(v1Dir, 'manifest.json'),
-      JSON.stringify({ title: 'Gastric 2026', retrieved_at: '2026-10-20', db_file: 'v1.sqlite' }),
+      JSON.stringify({ disease: 'Gastric 2026', generated_at: '2026-10-20', db_file: 'v1.sqlite' }),
     );
     const db1 = new DatabaseSync(path.join(v1Dir, 'v1.sqlite'));
     db1.exec(`CREATE TABLE trial_records (
@@ -666,6 +673,7 @@ test('research snapshots: reads both V1 and V2 schemas and blocks traversal ids'
     const status = await adapter.getStatus(ctx);
     assert.equal(status.state, 'SUCCESS');
     assert.equal(status.diagnostics?.['totalRecords'], 2);
+    assert.equal(status.freshness.dataCutoff, '2026-10-20');
 
     const search = await adapter.search({ keyword: 'KRAS' }, ctx);
     assert.equal(search.records.length, 2);

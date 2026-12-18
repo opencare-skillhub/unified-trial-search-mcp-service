@@ -81,6 +81,28 @@ class TestCenterWatchCLI(unittest.TestCase):
         self.assertTrue(res["truncated"])
         self.assertEqual(res["returned"], MAX_PAGES_CAP)
 
+        # Unclamped size=100, page=0 must clamp to size=50, page=1 so page 2 still runs when total=75
+        calls.clear()
+
+        def fake_open_clamped(req, timeout=20.0):
+            body = json.loads(req.data.decode("utf-8"))
+            calls.append(body)
+            return _FakeResponse(
+                {
+                    "hits": {
+                        "total": {"value": 75},
+                        "hits": [{"_source": {"nct_id": f"NCT0000001{len(calls)}", "brief_title": "Test"}}],
+                    }
+                }
+            )
+
+        client2 = CenterWatchClient(delay_sec=0.0, opener=fake_open_clamped, sleep_fn=lambda _: None)
+        res2 = client2.search(SearchParams(condition_id=35, page=0, size=100, max_pages=2))
+        self.assertEqual(res2["page"], 1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["from"], 0)
+        self.assertEqual(calls[1]["from"], 50)
+
     def test_retry_on_429_then_succeed(self) -> None:
         attempts = {"n": 0}
         sleeps: list[float] = []

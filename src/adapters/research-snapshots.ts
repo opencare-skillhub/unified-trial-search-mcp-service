@@ -202,14 +202,33 @@ export class ResearchSnapshotsAdapter {
         continue;
       }
 
+      const title =
+        typeof manifestRaw['title'] === 'string'
+          ? manifestRaw['title']
+          : typeof manifestRaw['disease'] === 'string'
+            ? manifestRaw['disease']
+            : entry.name;
+      const retrievedAt =
+        typeof manifestRaw['retrieved_at'] === 'string'
+          ? manifestRaw['retrieved_at']
+          : typeof manifestRaw['generated_at'] === 'string'
+            ? manifestRaw['generated_at']
+            : undefined;
+      const recordCount =
+        typeof manifestRaw['record_count'] === 'number'
+          ? manifestRaw['record_count']
+          : typeof manifestRaw['total_records'] === 'number'
+            ? manifestRaw['total_records']
+            : undefined;
+
       snapshots.push({
         slug: entry.name,
         dir,
         dbPath: path.join(dir, dbFile),
         manifestPath,
-        title: typeof manifestRaw['title'] === 'string' ? manifestRaw['title'] : entry.name,
-        retrievedAt: typeof manifestRaw['retrieved_at'] === 'string' ? manifestRaw['retrieved_at'] : undefined,
-        recordCount: typeof manifestRaw['record_count'] === 'number' ? manifestRaw['record_count'] : undefined,
+        title,
+        retrievedAt,
+        recordCount,
       });
     }
 
@@ -251,8 +270,9 @@ export class ResearchSnapshotsAdapter {
 
     for (const snap of snapshots) {
       if (snap.retrievedAt) cutoffDates.push(snap.retrievedAt);
-      const db = new DatabaseSync(snap.dbPath, { readOnly: true });
+      let db: DatabaseSync | undefined;
       try {
+        db = new DatabaseSync(snap.dbPath, { readOnly: true });
         const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM trial_records').get() as { cnt: number };
         totalCorpusRecords += countRow?.cnt ?? 0;
         const { isV2, searchColumns } = this.detectSchema(db);
@@ -284,8 +304,11 @@ export class ResearchSnapshotsAdapter {
             warnings.push((error as Error).message);
           }
         }
+      } catch (error) {
+        warnings.push(`读取研究快照 ${snap.slug} 失败，已跳过：${(error as Error).message}`);
+        incompleteness.push('SNAPSHOT_DB_UNREADABLE');
       } finally {
-        db.close();
+        db?.close();
       }
     }
 
@@ -304,7 +327,7 @@ export class ResearchSnapshotsAdapter {
       warnings,
       incompleteness,
       retrievedAt: new Date().toISOString(),
-      ...(cutoff ? { dataCutoff: cutoff, cutoffSource: '各癌种 manifest.json retrieved_at 最新值' } : {}),
+      ...(cutoff ? { dataCutoff: cutoff, cutoffSource: '各癌种 manifest.json retrieved_at/generated_at 最新值' } : {}),
       coverage: {
         snapshots: snapshots.map((s) => ({ slug: s.slug, title: s.title, retrievedAt: s.retrievedAt ?? null })),
         totalCorpusRecords,
@@ -395,12 +418,15 @@ export class ResearchSnapshotsAdapter {
       const dates: string[] = [];
       for (const snap of snapshots) {
         if (snap.retrievedAt) dates.push(snap.retrievedAt);
-        const db = new DatabaseSync(snap.dbPath, { readOnly: true });
+        let db: DatabaseSync | undefined;
         try {
+          db = new DatabaseSync(snap.dbPath, { readOnly: true });
           const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM trial_records').get() as { cnt: number };
           totalRecords += cnt?.cnt ?? 0;
+        } catch (error) {
+          skipped.push({ name: snap.slug, reason: `SQLite 不可读：${(error as Error).message}` });
         } finally {
-          db.close();
+          db?.close();
         }
       }
 
@@ -413,7 +439,7 @@ export class ResearchSnapshotsAdapter {
         explanation: `已挂载 ${snapshots.length} 个癌种研究快照（共 ${totalRecords} 条记录：${snapshots.map((s) => s.slug).join('、')}）。`,
         freshness: {
           kind: this.descriptor.freshness,
-          ...(cutoff ? { dataCutoff: cutoff, cutoffSource: 'manifest.json retrieved_at 最新值' } : {}),
+          ...(cutoff ? { dataCutoff: cutoff, cutoffSource: 'manifest.json retrieved_at/generated_at 最新值' } : {}),
         },
         diagnostics: {
           snapshots: snapshots.map((s) => ({ slug: s.slug, title: s.title, retrievedAt: s.retrievedAt ?? null })),

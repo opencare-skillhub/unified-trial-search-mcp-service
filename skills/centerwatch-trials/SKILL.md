@@ -18,7 +18,7 @@ Use this skill when the user wants to search or inspect clinical trials on **Cen
 
 ## Commands
 
-Run from `tools/centerwatch-cli` (or standalone `/Users/qinxiaoqiang/Downloads/centerwatch-cli`, or with `PYTHONPATH=tools/centerwatch-cli`):
+Run from `tools/centerwatch-cli` (or an installed `centerwatch-cli` checkout, or with `PYTHONPATH=tools/centerwatch-cli`):
 
 ```bash
 # 1. Search by condition ID (e.g. 35 = Pancreatic Cancer), actively recruiting
