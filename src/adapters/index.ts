@@ -14,10 +14,12 @@ import type { ResolvedPaths, SecretAccessor, SourceId, TrialSourceAdapter } from
 import { SOURCE_IDS } from '../core/registry.js';
 import { IctrpAdapter } from './ictrp.js';
 import { CtvAdapter } from './ctv.js';
+import { CtgovAdapter } from './ctgov.js';
 import { ChictrOnlineAdapter } from './chictr-online.js';
 import { ChictrPancreaticAdapter } from './chictr-pancreatic.js';
 import { ChinaDrugTrialsAdapter } from './chinadrugtrials.js';
 import { XybArchiveAdapter } from './xyb-archive.js';
+import { ResearchSnapshotsAdapter } from './research-snapshots.js';
 
 export interface FactoryOptions {
   paths: ResolvedPaths;
@@ -41,6 +43,9 @@ export function createAdapters(options: FactoryOptions): AdapterBundle {
       case 'ctv':
         adapters.set(id, new CtvAdapter());
         break;
+      case 'ctgov':
+        adapters.set(id, new CtgovAdapter());
+        break;
       case 'chictr_online':
         adapters.set(id, new ChictrOnlineAdapter());
         break;
@@ -52,6 +57,9 @@ export function createAdapters(options: FactoryOptions): AdapterBundle {
         break;
       case 'xyb_chinadrugtrials_archive':
         adapters.set(id, new XybArchiveAdapter());
+        break;
+      case 'research_cancer_snapshots':
+        adapters.set(id, new ResearchSnapshotsAdapter());
         break;
     }
   }

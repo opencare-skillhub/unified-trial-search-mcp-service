@@ -7,10 +7,12 @@
 export type SourceId =
   | 'ictrp'
   | 'ctv'
+  | 'ctgov'
   | 'chictr_online'
   | 'chictr_pancreatic_archive'
   | 'chinadrugtrials'
-  | 'xyb_chinadrugtrials_archive';
+  | 'xyb_chinadrugtrials_archive'
+  | 'research_cancer_snapshots';
 
 /**
  * Terminal state of one source for one call. Only SUCCESS and NO_RESULTS mean
@@ -56,13 +58,14 @@ export function wasQueried(state: SourceState): boolean {
   return QUERIED_STATES.includes(state);
 }
 
-export type SourceKind = 'mcp' | 'sqlite' | 'archive' | 'controlled_scraper';
+export type SourceKind = 'mcp' | 'sqlite' | 'archive' | 'controlled_scraper' | 'rest_api';
 
 export type FreshnessKind =
   | 'cached_network'
   | 'local_index'
   | 'offline_archive'
-  | 'controlled_session_archive';
+  | 'controlled_session_archive'
+  | 'live_api';
 
 export type PiiLevel = 'public_source_may_contain_pii' | 'none_known';
 
@@ -395,6 +398,7 @@ export interface ResolvedPaths {
   chictrMcpServer?: string;
   xybArchive?: string;
   chinadrugtrialsArchive?: string;
+  researchSnapshotsDir?: string;
   evidenceRoots: string[];
 }
 

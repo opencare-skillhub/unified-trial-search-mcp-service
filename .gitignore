@@ -17,3 +17,18 @@ dist-release/
 
 # Tool-local scratch state.
 .workbuddy-ai/
+.workbuddy/
+
+# Local large corpora / extracted HTML snapshots (never commit).
+corpora/chictr_pancreatic.db
+corpora/chictr_pancreatic.db-shm
+corpora/chictr_pancreatic.db-wal
+corpora/chictr_pancreatic.tar.gz
+corpora/html/
+corpora/pancreatic_trials.json
+
+# Python CLI build/test cache.
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/

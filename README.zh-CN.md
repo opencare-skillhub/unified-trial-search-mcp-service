@@ -7,11 +7,11 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.13-brightgreen)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio-8A2BE2)](https://modelcontextprotocol.io/)
-[![Tests](https://img.shields.io/badge/测试-65%20通过-success)](#测试)
-[![Sources](https://img.shields.io/badge/数据源-6%20个通道-orange)](#六个数据通道)
+[![Tests](https://img.shields.io/badge/测试-80%20通过-success)](#测试)
+[![Sources](https://img.shields.io/badge/数据源-8%20个通道-orange)](#八个数据通道)
 [![Tools](https://img.shields.io/badge/MCP%20工具-7%20个-blueviolet)](#七个-mcp-工具)
 
-**一个 MCP 入口，同时检索六个临床试验通道 —— 并且绝不对"没查到"的事撒谎。**
+**一个 MCP 入口，同时检索八个临床试验通道 —— 并且绝不对"没查到"的事撒谎。**
 
 > 💚 本项目由 **小胰宝（XiaoYiBao）社区** 贡献者 **Sam** 的用心付出促成，在此致谢。
 
@@ -66,16 +66,18 @@
 登记平台三条主线全部打通，并且独家提供 **NMPA／ChinaDrugTrials 的研究者（PI）信息**，
 这是其他任何临床试验 MCP 都拿不到的数据。
 
-## 六个数据通道
+## 八个数据通道
 
 | 来源 ID | 通道 | 类型 | 擅长什么 |
 |---|---|---|---|
+| `ctgov` | ClinicalTrials.gov API v2 | 官方实时 REST API | 全球权威全量实时库，无需凭证 |
 | `ictrp` | WHO ICTRP | 在线聚合 | 全球广度，天然多注册库 |
 | `ctv` | Veeva CTV | 在线 + 本地 FTS | ClinicalTrials.gov 深度，本地索引快 |
 | `chictr_online` | ChiCTR | 在线 | 中国注册试验，实时 |
 | `chictr_pancreatic_archive` | ChiCTR 离线语料 | 离线 SQLite | 468 条胰腺癌记录 + 原始 HTML，**数据截止 2026-10-04** |
 | `chinadrugtrials` | ChinaDrugTrials | 受控抓取 | **含研究者（PI）信息** |
 | `xyb_chinadrugtrials_archive` | 小胰宝归档 | 离线数据包 | 139 条胰腺癌记录，结构化章节，**数据截止 2026-09-28** |
+| `research_cancer_snapshots` | 多癌种研究快照（2026） | 离线 SQLite | 宫颈/结直肠/食管/胃/卵巢癌研究快照，只读 |
 
 ### 获取离线语料
 
@@ -489,6 +491,11 @@ docs/           运维手册、测试报告、图表资源
 .github/        CI 工作流：类型检查、构建、3 轮测试、不变量守卫
 ```
 
+## 配套工具与技能（Skills）
+
+- **统一编排技能**：[`skills/unified-trial-search/SKILL.md`](skills/unified-trial-search/SKILL.md) —— 指导 Agent 优先调度 `unified-trial-mcp` 八通道、按需补充 CenterWatch 与单源技能，并严格执行诚实终态与 `dataCutoff` 汇报规范。
+- **CenterWatch Python CLI & 技能**：[`tools/centerwatch-cli/`](tools/centerwatch-cli/README.md) 与 [`skills/centerwatch-trials/SKILL.md`](skills/centerwatch-trials/SKILL.md) —— 零依赖 Python CLI 直连 CenterWatch CTLS JSON API，支持地理距离、拆分入排标准与 WCG featured 试验筛选。
+
 ## 测试
 
 ```bash
@@ -496,8 +503,8 @@ npm test
 ```
 
 ```
-# tests 67
-# pass 66
+# tests 80
+# pass 79
 # fail 0
 # skipped 1
 ```
@@ -526,6 +533,10 @@ UNIFIED_TRIAL_TEST_CHICTR_CORPUS=/path/to/chictr_pancreatic.db npm test
 - **封闭注册表** —— [`scripts/check-closed-registry.mjs`](scripts/check-closed-registry.mjs)
   在测试进程之外重新校验构建产物的 schema，任何工具属性一旦允许调用方指定端点、路径、
   超时或凭证，即判定构建失败。
+
+## 卵巢癌研究快照（非服务语料）
+
+设计阶段另有2026年卵巢癌相关登记资料库：[`research/ovarian-cancer/README.md`](research/ovarian-cancer/README.md)。包含 ClinicalTrials.gov 指定查询集，以及覆盖不完整、已显式标注的 ChiCTR/ChinaDrugTrials 记录。该库不属于当前 MCP 六源注册表，也未集成进在线适配器；部分来源返回 0 条不能被表述为“没有试验”。
 
 ## 已知数据注意事项
 

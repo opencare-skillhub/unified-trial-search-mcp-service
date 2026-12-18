@@ -53,6 +53,8 @@ const BASE_URL = 'https://www.chinadrugtrials.org.cn';
 const SEARCH_URL = `${BASE_URL}/clinicaltrials.searchlist.dhtml`;
 const DETAIL_URL = `${BASE_URL}/clinicaltrials.searchlistdetail.dhtml`;
 const PAGE_SIZE = 20;
+const ID_CACHE_TTL_MS = 15 * 60 * 1000;
+const ID_CACHE_MAX = 500;
 
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36';
@@ -244,9 +246,35 @@ function parseListPage(html: string): { rows: ParsedRow[]; totalRecords?: number
 
 export class ChinaDrugTrialsAdapter {
   readonly descriptor: SourceDescriptor;
+  private readonly idCache = new Map<string, { id: string; ckmIndex: string; expiresAt: number }>();
 
   constructor() {
     this.descriptor = getDescriptor('chinadrugtrials');
+  }
+
+  private rememberRowId(row: ParsedRow): void {
+    const regNo = row.regNo?.trim().toUpperCase();
+    if (!regNo || !row.id) return;
+    if (this.idCache.size >= ID_CACHE_MAX) {
+      const oldest = this.idCache.keys().next().value;
+      if (oldest) this.idCache.delete(oldest);
+    }
+    this.idCache.set(regNo, {
+      id: row.id,
+      ckmIndex: row.ckmIndex ?? '',
+      expiresAt: Date.now() + ID_CACHE_TTL_MS,
+    });
+  }
+
+  private getCachedRowId(regNo: string): { id: string; ckmIndex: string } | undefined {
+    const key = regNo.trim().toUpperCase();
+    const hit = this.idCache.get(key);
+    if (!hit) return undefined;
+    if (hit.expiresAt < Date.now()) {
+      this.idCache.delete(key);
+      return undefined;
+    }
+    return { id: hit.id, ckmIndex: hit.ckmIndex };
   }
 
   private cookie(ctx: AdapterContext): string {
@@ -448,6 +476,7 @@ export class ChinaDrugTrialsAdapter {
         );
       }
       collected.push(...parsed.rows);
+      for (const row of parsed.rows) this.rememberRowId(row);
       totalRecords ??= parsed.totalRecords;
       totalPages ??= parsed.totalPages;
       if (parsed.totalPages !== undefined && page >= parsed.totalPages) break;
@@ -573,6 +602,14 @@ export class ChinaDrugTrialsAdapter {
     // which only the list page exposes. `fetchDetailHtml` resolves it by
     // registration number.
     const detail = parseDetailPage(html);
+    if (!Object.keys(detail.fields).length) {
+      throw new AdapterError(
+        'FAILED',
+        'CHINADRUGTRIALS_SCHEMA_DRIFT',
+        `ChinaDrugTrials 详情页结构疑似变更（登记号 ${regNo} 未提取到任何字段）。`,
+        { fixHint: '请核查官网详情页 DOM 结构是否变更，勿将空结果视为无数据。' },
+      );
+    }
     if (detail.fields['登记号']) record.registryNumbers = [{ registry: 'CTR', value: detail.fields['登记号'], primary: true }];
     if (detail.fields['试验专业题目']) {
       record.title = detail.fields['试验专业题目'];
@@ -608,7 +645,8 @@ export class ChinaDrugTrialsAdapter {
    * meaningful rather than a silent placeholder.
    */
   private async fetchDetailHtml(regNo: string, ctx: AdapterContext): Promise<string> {
-    const row = await this.findListRow(regNo, ctx);
+    const cached = this.getCachedRowId(regNo);
+    const row = cached ?? (await this.findListRow(regNo, ctx));
     if (!row?.id) {
       throw new AdapterError(
         'NO_RESULTS',

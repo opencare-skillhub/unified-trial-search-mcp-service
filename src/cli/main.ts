@@ -123,6 +123,7 @@ function buildConfigOverrides(flags: Map<string, string | boolean>): PathConfig 
     ['chictr-mcp-server', 'chictrMcpServer'],
     ['xyb-archive', 'xybArchive'],
     ['chinadrugtrials-archive', 'chinadrugtrialsArchive'],
+    ['research-snapshots', 'researchSnapshotsDir'],
     ['config-dir', 'configDir'],
     ['work-dir', 'workDir'],
   ];
@@ -493,6 +494,7 @@ function usage(): void {
       '  --ctv-mcp-server <目录>          --ctv-csv-export <文件>',
       '  --chictr-corpus <文件>           --chictr-mcp-server <目录>',
       '  --xyb-archive <目录>             --chinadrugtrials-archive <目录>',
+      '  --research-snapshots <目录>      --evidence-roots <目录1,目录2>',
       '  --evidence-roots <a,b>           --config-dir <目录>  --work-dir <目录>',
       '  --cookie-check-keyword <关键词>  校验 Cookie 时使用的只读检索词（默认 胰腺癌）',
       '',

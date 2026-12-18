@@ -34,6 +34,7 @@ export interface PathConfig {
   chictrMcpServer?: string;
   xybArchive?: string;
   chinadrugtrialsArchive?: string;
+  researchSnapshotsDir?: string;
   evidenceRoots?: string[];
   configDir?: string;
   workDir?: string;
@@ -227,9 +228,21 @@ export async function loadConfig(overrides: PathConfig = {}, deps: ConfigDeps = 
   if (xybArchive) paths.xybArchive = xybArchive;
   const chinadrugtrialsArchive = resolve('chinadrugtrialsArchive', 'chinadrugtrialsArchive');
   if (chinadrugtrialsArchive) paths.chinadrugtrialsArchive = chinadrugtrialsArchive;
+  const envResearchSnapshots = env.UNIFIED_TRIAL_RESEARCH_SNAPSHOTS?.trim() || undefined;
+  const researchSnapshotsDir =
+    resolve('researchSnapshotsDir', 'researchSnapshotsDir') ??
+    (envResearchSnapshots ? path.resolve(envResearchSnapshots) : undefined);
+  if (researchSnapshotsDir) paths.researchSnapshotsDir = researchSnapshotsDir;
 
   // Archive roots are also readable evidence roots.
-  for (const candidate of [xybArchive, chinadrugtrialsArchive, ictrpBundle, ctvMcpServer, chictrMcpServer]) {
+  for (const candidate of [
+    xybArchive,
+    chinadrugtrialsArchive,
+    researchSnapshotsDir,
+    ictrpBundle,
+    ctvMcpServer,
+    chictrMcpServer,
+  ]) {
     if (candidate && !evidenceRoots.includes(candidate)) evidenceRoots.push(candidate);
   }
   // A corpus file's directory is an evidence root for raw HTML siblings.
