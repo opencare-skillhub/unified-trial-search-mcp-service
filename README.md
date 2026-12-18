@@ -7,11 +7,11 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.13-brightgreen)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio-8A2BE2)](https://modelcontextprotocol.io/)
-[![Tests](https://img.shields.io/badge/tests-66%20passing-success)](#testing)
-[![Sources](https://img.shields.io/badge/sources-6%20channels-orange)](#the-six-channels)
+[![Tests](https://img.shields.io/badge/tests-80%20passing-success)](#testing)
+[![Sources](https://img.shields.io/badge/sources-8%20channels-orange)](#the-eight-channels)
 [![Tools](https://img.shields.io/badge/MCP%20tools-7-blueviolet)](#the-seven-mcp-tools)
 
-**One MCP endpoint that searches six clinical-trial channels at once — and never lies about what it did not find.**
+**One MCP endpoint that searches eight clinical-trial channels at once — and never lies about what it did not find.**
 
 > 💚 This project exists thanks to **Sam**, contributor to the [小胰宝 (XiaoYiBao) community](https://github.com/xiaoyibao). His care and hard work made it real.
 
@@ -62,16 +62,18 @@ That single rule turns out to drive almost every design decision below.
 | Secrets in config | often | ✅ separate `cookie.env`, mode 0600, never printed |
 | New-environment setup | manual, 5 services | ✅ **one registration** + `doctor` + guided `bootstrap` |
 
-## The six channels
+## The eight channels
 
 | Source ID | Channel | Kind | What it is good at |
 |---|---|---|---|
+| `ctgov` | ClinicalTrials.gov API v2 | live REST API | authoritative global registry, zero setup |
 | `ictrp` | WHO ICTRP | online aggregator | global breadth; multi-registry by design |
 | `ctv` | Veeva CTV | online + local FTS | CT.gov depth, fast local index |
 | `chictr_online` | ChiCTR | online | Chinese registered trials, live |
 | `chictr_pancreatic_archive` | ChiCTR corpus | offline SQLite | 468 pancreatic records + raw HTML, **data cutoff 2026-10-04** |
 | `chinadrugtrials` | ChinaDrugTrials | controlled scrape | **contains PI / investigator data** |
 | `xyb_chinadrugtrials_archive` | XYB archive | offline package | 139 pancreatic records, structured sections, **data cutoff 2026-09-28** |
+| `research_cancer_snapshots` | Multi-cancer snapshots (2026) | offline SQLite | cervical/colorectal/esophageal/gastric/ovarian 2026 snapshots |
 
 Together these cover the global registries, the Chinese registries, and the CDE drug-trial platform —
 including the **NMPA/ChinaDrugTrials investigator information** that no other MCP surfaces.

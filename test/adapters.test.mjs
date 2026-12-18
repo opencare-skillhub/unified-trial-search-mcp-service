@@ -23,6 +23,10 @@ test('every adapter reports NEEDS_SETUP (never SUCCESS/zero) when its data path 
 
   for (const [id, adapter] of bundle.adapters) {
     const status = await adapter.getStatus(silentCtx(emptyPaths));
+    if (adapter.descriptor.kind === 'rest_api') {
+      assert.equal(status.state, 'SUCCESS', `${id} is a zero-config public REST API and should be SUCCESS`);
+      continue;
+    }
     assert.ok(
       ['NEEDS_SETUP', 'NOT_ENABLED'].includes(status.state),
       `${id} must report a setup state when unconfigured, got ${status.state}`,
@@ -35,7 +39,7 @@ test('every adapter reports NEEDS_SETUP (never SUCCESS/zero) when its data path 
 test('offline adapters refuse to be used as write targets', async () => {
   const { createAdapters } = await load('adapters/index.js');
   const bundle = createAdapters({ paths: emptyPaths, secrets: { get: () => undefined, has: () => false } });
-  for (const id of ['chictr_pancreatic_archive', 'xyb_chinadrugtrials_archive']) {
+  for (const id of ['chictr_pancreatic_archive', 'xyb_chinadrugtrials_archive', 'research_cancer_snapshots']) {
     const adapter = bundle.adapters.get(id);
     await assert.rejects(
       () => adapter.maintain({ action: 'sync' }, silentCtx(emptyPaths)),
@@ -559,4 +563,123 @@ test('chinadrugtrials: a page with no result table is DENIED, never an empty suc
       );
     },
   );
+});
+
+test('ctgov: maps API v2 studies, handles 429 rate limits, and 404 detail as NO_RESULTS', async () => {
+  const { CtgovAdapter } = await load('adapters/ctgov.js');
+  const sampleStudy = {
+    protocolSection: {
+      identificationModule: { nctId: 'NCT05547074', briefTitle: 'PDAC Score Model', officialTitle: 'Official PDAC' },
+      statusModule: { overallStatus: 'COMPLETED', startDateStruct: { date: '2019-09-01' } },
+      conditionsModule: { conditions: ['Pancreatic Ductal Adenocarcinoma'] },
+      designModule: { studyType: 'OBSERVATIONAL', phases: ['NA'] },
+      armsInterventionsModule: { interventions: [{ name: 'Surgery' }] },
+      sponsorCollaboratorsModule: { leadSponsor: { name: 'Zhejiang University' } },
+      contactsLocationsModule: { locations: [{ country: 'China' }] },
+    },
+  };
+
+  let requestedUrl = '';
+  const adapter = new CtgovAdapter({
+    fetchImpl: async (url) => {
+      requestedUrl = String(url);
+      if (requestedUrl.includes('NCT99999999')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (requestedUrl.includes('rate-limit')) {
+        return new Response('Too Many Requests', { status: 429 });
+      }
+      if (requestedUrl.includes('/NCT05547074')) {
+        return new Response(JSON.stringify(sampleStudy), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ totalCount: 1, studies: [sampleStudy] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  const searchRes = await adapter.search({ keyword: 'pancreatic', isChina: true, limit: 5 }, silentCtx(emptyPaths));
+  assert.equal(searchRes.records.length, 1);
+  assert.equal(searchRes.records[0].sourceRecordId, 'NCT05547074');
+  assert.equal(searchRes.records[0].registryNumbers?.[0]?.value, 'NCT05547074');
+  assert.ok(requestedUrl.includes('query.locn=China'));
+
+  await assert.rejects(
+    () => adapter.search({ keyword: 'rate-limit' }, silentCtx(emptyPaths)),
+    (err) => err.state === 'RATE_LIMITED' && err.reasonCode === 'CTGOV_RATE_LIMITED',
+  );
+
+  await assert.rejects(
+    () => adapter.getDetail('ctgov:NCT99999999', silentCtx(emptyPaths)),
+    (err) => err.state === 'NO_RESULTS' && err.reasonCode === 'RECORD_NOT_FOUND',
+  );
+
+  const detail = await adapter.getDetail('ctgov:NCT05547074', silentCtx(emptyPaths));
+  assert.equal(detail.record.title, 'PDAC Score Model');
+});
+
+test('research snapshots: reads both V1 and V2 schemas and blocks traversal ids', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { ResearchSnapshotsAdapter } = await load('adapters/research-snapshots.js');
+  const tmpDir = await fs.mkdtemp(path.join('/tmp', 'ut-research-'));
+  try {
+    const v1Dir = path.join(tmpDir, 'gastric-cancer');
+    const v2Dir = path.join(tmpDir, 'ovarian-cancer');
+    await fs.mkdir(v1Dir, { recursive: true });
+    await fs.mkdir(v2Dir, { recursive: true });
+
+    await fs.writeFile(
+      path.join(v1Dir, 'manifest.json'),
+      JSON.stringify({ title: 'Gastric 2026', retrieved_at: '2026-10-20', db_file: 'v1.sqlite' }),
+    );
+    const db1 = new DatabaseSync(path.join(v1Dir, 'v1.sqlite'));
+    db1.exec(`CREATE TABLE trial_records (
+      id INTEGER PRIMARY KEY, registry TEXT, registry_id TEXT, title TEXT, official_title TEXT,
+      first_posted TEXT, start_date TEXT, primary_completion TEXT, last_update TEXT,
+      overall_status TEXT, study_type TEXT, phases TEXT, conditions TEXT, interventions TEXT,
+      lead_sponsor TEXT, countries TEXT, enrollment TEXT, summary TEXT, eligibility TEXT,
+      category TEXT, source_url TEXT, fetched_at TEXT
+    );`);
+    db1.prepare(`INSERT INTO trial_records (registry, registry_id, title, overall_status, phases, conditions, lead_sponsor, countries, fetched_at)
+      VALUES ('ClinicalTrials.gov', 'NCT01111111', 'Gastric KRAS Trial', 'RECRUITING', 'Phase 2', 'Gastric Cancer', 'Hospital A', 'China', '2026-10-20')`).run();
+    db1.close();
+
+    await fs.writeFile(
+      path.join(v2Dir, 'manifest.json'),
+      JSON.stringify({ title: 'Ovarian 2026', retrieved_at: '2026-10-17', db_file: 'v2.sqlite' }),
+    );
+    const db2 = new DatabaseSync(path.join(v2Dir, 'v2.sqlite'));
+    db2.exec(`CREATE TABLE trial_records (
+      registry TEXT, registry_id TEXT, title TEXT, title_en TEXT, registration_date TEXT,
+      last_updated TEXT, status TEXT, study_type TEXT, phase_json TEXT, sponsor TEXT,
+      conditions_json TEXT, interventions_json TEXT, countries_json TEXT, summary TEXT,
+      eligibility_json TEXT, category TEXT, source_url TEXT, source_record_json TEXT, coverage TEXT
+    );`);
+    db2.prepare(`INSERT INTO trial_records (registry, registry_id, title, status, phase_json, conditions_json, sponsor, countries_json)
+      VALUES ('ChiCTR', 'ChiCTR2600000001', 'Ovarian KRAS Study', 'Recruiting', '["Phase 1"]', '["Ovarian Cancer"]', 'Hospital B', '["China"]')`).run();
+    db2.close();
+
+    const adapter = new ResearchSnapshotsAdapter();
+    const paths = { ...emptyPaths, researchSnapshotsDir: tmpDir, evidenceRoots: [tmpDir] };
+    const ctx = silentCtx(paths);
+    const status = await adapter.getStatus(ctx);
+    assert.equal(status.state, 'SUCCESS');
+    assert.equal(status.diagnostics?.['totalRecords'], 2);
+
+    const search = await adapter.search({ keyword: 'KRAS' }, ctx);
+    assert.equal(search.records.length, 2);
+    assert.ok(search.records.some((r) => r.sourceRecordId === 'gastric-cancer__NCT01111111'));
+    assert.ok(search.records.some((r) => r.sourceRecordId === 'ovarian-cancer__ChiCTR2600000001'));
+
+    const detail = await adapter.getDetail('research_cancer_snapshots:ovarian-cancer__ChiCTR2600000001', ctx);
+    assert.equal(detail.record.title, 'Ovarian KRAS Study');
+
+    await assert.rejects(
+      () => adapter.getDetail('research_cancer_snapshots:../etc__passwd', ctx),
+      (err) => err.reasonCode === 'INVALID_RECORD_ID',
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

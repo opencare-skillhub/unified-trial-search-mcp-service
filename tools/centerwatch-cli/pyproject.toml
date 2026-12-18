@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "centerwatch-cli"
+version = "0.1.0"
+description = "Zero-dependency Python CLI and client for CenterWatch Clinical Trial Listing Service (CTLS) JSON API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "XiaoYiBao Community" }
+]
+dependencies = []
+
+[project.scripts]
+centerwatch-cli = "centerwatch_cli.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["centerwatch_cli*"]

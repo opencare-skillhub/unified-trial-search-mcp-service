@@ -173,10 +173,18 @@ sha256 与分发依据；`--apply` 才下载。流程为：下载到临时文件
 | 按需 | `sync_chinadrugtrials`（须给关键词，遵守站点条款与频率） |
 | 每季 | 检查 ChiCTR 语料与 XYB 归档的新鲜度（`freshness.stale`）与采集缺口 |
 
+### 3.7 ClinicalTrials.gov 官方 API v2（`ctgov`）
+
+零配置只读 REST API（`https://clinicaltrials.gov/api/v2/studies`），无需凭证或本地索引。HTTP 429 映射为 `RATE_LIMITED`，401/403 映射为 `DENIED`，超时映射为 `TIMEOUT`。
+
+### 3.8 多癌种研究快照（`research_cancer_snapshots`）
+
+通过 `configure --research-snapshots <目录>`（或 `UNIFIED_TRIAL_RESEARCH_SNAPSHOTS`）挂载，自动扫描含 `manifest.json` 与 `*.sqlite` 的癌种子目录，兼容 V1（宫颈/结直肠/食管/胃癌）与 V2（卵巢癌）表结构；只读离线，零结果不代表试验不存在。
+
 ## 5. 验收自查
 
 ```bash
-npm run typecheck && npm test        # 43/43
+npm run typecheck && npm test
 node dist/src/cli/main.js doctor     # 逐来源状态
 ```
 

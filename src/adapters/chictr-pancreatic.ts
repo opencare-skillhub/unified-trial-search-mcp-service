@@ -381,7 +381,7 @@ export class ChictrPancreaticAdapter {
  * silently reintroducing the wildcard this function exists to suppress. The
  * backslash itself is escaped first for the same reason.
  */
-function escapeLike(value: string): string {
+export function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 

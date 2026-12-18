@@ -230,10 +230,12 @@ function combineGroup(members: CanonicalTrialRecord[]): CanonicalTrialRecord {
 const SOURCE_PRIORITY: Record<SourceId, number> = {
   chinadrugtrials: 0,
   chictr_online: 1,
-  ctv: 2,
-  ictrp: 3,
-  chictr_pancreatic_archive: 4,
-  xyb_chinadrugtrials_archive: 5,
+  ctgov: 2,
+  ctv: 3,
+  ictrp: 4,
+  chictr_pancreatic_archive: 5,
+  xyb_chinadrugtrials_archive: 6,
+  research_cancer_snapshots: 7,
 };
 
 function compareCanonicalForHead(a: CanonicalTrialRecord, b: CanonicalTrialRecord): number {

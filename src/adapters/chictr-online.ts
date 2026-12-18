@@ -251,7 +251,10 @@ export class ChictrOnlineAdapter {
     }
 
     if (totalPages !== undefined && totalPages > 1) {
-      warnings.push(`上游报告共有 ${totalPages} 页结果，本服务只取回首页 ${records.length} 条；如需更全请缩小检索词。`);
+      warnings.push(
+        `上游报告共有 ${totalPages} 页结果，本服务只取回首页 ${records.length} 条（受 WAF/限流约束不自动全量翻页）；` +
+          '如需更全结果请缩小检索词（如补充药物名或分期）。',
+      );
     }
 
     const result: AdapterSearchResult = {
@@ -286,10 +289,16 @@ export class ChictrOnlineAdapter {
       const match = searched.records.find((record) => record.sourceRecordId === raw);
       const found = match?.registryNumbers?.find((number) => number.registry === 'CHICTR');
       if (!found) {
+        const isNumericProjectId = /^\d+$/.test(raw);
         throw new AdapterError(
-          'NO_RESULTS',
-          'RECORD_NOT_FOUND',
-          `无法从 project_id=${raw} 解析出 ChiCTR 注册号，无法获取详情。`,
+          isNumericProjectId ? 'FAILED' : 'NO_RESULTS',
+          isNumericProjectId ? 'CHICTR_ONLINE_REQUIRES_REG_NO' : 'RECORD_NOT_FOUND',
+          isNumericProjectId
+            ? `ChiCTR 在线详情接口仅支持按 ChiCTR 登记号查询，无法从 project_id=${raw} 解析出登记号（2018 年前部分历史记录无登记号）。`
+            : `无法从 project_id=${raw} 解析出 ChiCTR 注册号，无法获取详情。`,
+          isNumericProjectId
+            ? { fixHint: '若查询胰腺癌历史记录，请改用 chictr_pancreatic_archive（以 project_id 为主键且含原始 HTML）。' }
+            : undefined,
         );
       }
       registrationNumber = found.value;

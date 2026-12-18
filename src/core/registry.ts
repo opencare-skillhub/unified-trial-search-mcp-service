@@ -27,10 +27,12 @@ function baseArgShape(query: CanonicalQuery): unknown {
 }
 
 export const SOURCE_IDS: readonly SourceId[] = [
+  'ctgov',
   'chinadrugtrials',
   'xyb_chinadrugtrials_archive',
   'chictr_online',
   'chictr_pancreatic_archive',
+  'research_cancer_snapshots',
   'ctv',
   'ictrp',
 ] as const;
@@ -44,6 +46,23 @@ export function isSourceId(value: unknown): value is SourceId {
  * deterministic scheduling and sorting.
  */
 export const SOURCE_REGISTRY: readonly SourceDescriptor[] = [
+  {
+    id: 'ctgov',
+    label: 'ClinicalTrials.gov（官方 API v2）',
+    kind: 'rest_api',
+    enabledByDefault: true,
+    queryTimeoutMs: 25_000,
+    maxResults: MAX_RESULTS_DEFAULT,
+    argShape: baseArgShape,
+    freshness: 'live_api',
+    supportsDetail: true,
+    supportsEvidence: true,
+    supportsMaintenance: false,
+    identityRule: 'NCT 登记号为来源主键。',
+    zeroResultMeaning: '表示 ClinicalTrials.gov 官方实时库当前检索条件无匹配记录。',
+    scope: 'ClinicalTrials.gov 官方 REST API v2（全球全量实时库，无需凭证）。',
+    staleAfterDays: 1,
+  },
   {
     id: 'chinadrugtrials',
     label: 'ChinaDrugTrials（受控归档）',
@@ -118,6 +137,24 @@ export const SOURCE_REGISTRY: readonly SourceDescriptor[] = [
     scope:
       '仅胰腺癌专题离线语料，非 ChiCTR 全量；数据截止日由语料内时间戳推导，' +
       '该日期之后登记的试验在语料中不可见。',
+    staleAfterDays: 90,
+  },
+  {
+    id: 'research_cancer_snapshots',
+    label: '多癌种研究离线快照（2026）',
+    kind: 'sqlite',
+    enabledByDefault: true,
+    queryTimeoutMs: 15_000,
+    maxResults: MAX_RESULTS_DEFAULT,
+    argShape: baseArgShape,
+    freshness: 'offline_archive',
+    supportsDetail: true,
+    supportsEvidence: true,
+    supportsMaintenance: false,
+    identityRule: '<癌种目录名>__<registry_id> 为来源主键；保留 NCT/CHICTR/CTR 规范登记号。',
+    zeroResultMeaning:
+      '仅表示已挂载的多癌种离线研究快照中无命中；各快照仅覆盖特定检索范围与截止日期，不代表全量试验不存在。',
+    scope: '多癌种 2026 研究快照 SQLite（宫颈癌/结直肠癌/食管癌/胃癌/卵巢癌等）；只读离线子集。',
     staleAfterDays: 90,
   },
   {
