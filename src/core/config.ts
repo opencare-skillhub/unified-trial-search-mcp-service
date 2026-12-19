@@ -35,6 +35,7 @@ export interface PathConfig {
   xybArchive?: string;
   chinadrugtrialsArchive?: string;
   researchSnapshotsDir?: string;
+  centerwatchCliDir?: string;
   evidenceRoots?: string[];
   configDir?: string;
   workDir?: string;
@@ -233,12 +234,18 @@ export async function loadConfig(overrides: PathConfig = {}, deps: ConfigDeps = 
     resolve('researchSnapshotsDir', 'researchSnapshotsDir') ??
     (envResearchSnapshots ? path.resolve(envResearchSnapshots) : undefined);
   if (researchSnapshotsDir) paths.researchSnapshotsDir = researchSnapshotsDir;
+  const envCenterwatchCli = env.UNIFIED_TRIAL_CENTERWATCH_CLI_DIR?.trim() || undefined;
+  const centerwatchCliDir =
+    resolve('centerwatchCliDir', 'centerwatchCliDir') ??
+    (envCenterwatchCli ? path.resolve(envCenterwatchCli) : undefined);
+  if (centerwatchCliDir) paths.centerwatchCliDir = centerwatchCliDir;
 
   // Archive roots are also readable evidence roots.
   for (const candidate of [
     xybArchive,
     chinadrugtrialsArchive,
     researchSnapshotsDir,
+    centerwatchCliDir,
     ictrpBundle,
     ctvMcpServer,
     chictrMcpServer,

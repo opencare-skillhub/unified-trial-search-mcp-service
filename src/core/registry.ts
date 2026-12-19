@@ -21,6 +21,15 @@ function baseArgShape(query: CanonicalQuery): unknown {
     isChina: query.isChina,
     startDateFrom: query.startDateFrom,
     startDateTo: query.startDateTo,
+    updatedFrom: query.updatedFrom,
+    updatedTo: query.updatedTo,
+    pageCursor: query.pageCursor,
+    fieldSet: query.fieldSet,
+    basketRecall: query.basketRecall,
+    lat: query.lat,
+    lon: query.lon,
+    distance: query.distance,
+    remote: query.remote,
     limit: query.limit,
     offset: query.offset,
   };
@@ -34,6 +43,7 @@ export const SOURCE_IDS: readonly SourceId[] = [
   'chictr_pancreatic_archive',
   'research_cancer_snapshots',
   'ctv',
+  'centerwatch',
   'ictrp',
 ] as const;
 
@@ -175,6 +185,23 @@ export const SOURCE_REGISTRY: readonly SourceDescriptor[] = [
     staleAfterDays: 30,
   },
   {
+    id: 'centerwatch',
+    label: 'CenterWatch CTLS（独立按需源）',
+    kind: 'python_cli',
+    enabledByDefault: false,
+    queryTimeoutMs: 25_000,
+    maxResults: 250,
+    argShape: baseArgShape,
+    freshness: 'live_api',
+    supportsDetail: true,
+    supportsEvidence: true,
+    supportsMaintenance: false,
+    identityRule: 'CTLS ID 为来源主键，同时保留 NCT 作为关联登记号（不重复计入独立试验）。',
+    zeroResultMeaning: '仅表示 CenterWatch CTLS 当前检索无命中；约 99.996% 与 ClinicalTrials.gov 重合，不替代国内注册库。',
+    scope: '独立按需在线源（提供中心坐标/距离、远程参与及拆分入排条件）；默认不参与全量检索。',
+    staleAfterDays: 7,
+  },
+  {
     id: 'ictrp',
     label: 'WHO ICTRP',
     kind: 'mcp',
@@ -214,13 +241,14 @@ export function registryOrder(id: SourceId): number {
 export function resolveRequestedSources(
   requested: readonly string[] | undefined,
   enabled: ReadonlySet<SourceId> = defaultEnabledSources(),
+  options?: { includeOptional?: boolean },
 ): { sources: SourceDescriptor[]; rejected: string[] } {
   const rejected: string[] = [];
   const selected: SourceDescriptor[] = [];
 
   const candidates = requested && requested.length
     ? requested
-    : SOURCE_REGISTRY.filter((d) => enabled.has(d.id)).map((d) => d.id);
+    : SOURCE_REGISTRY.filter((d) => enabled.has(d.id) && (options?.includeOptional || d.enabledByDefault)).map((d) => d.id);
 
   for (const raw of candidates) {
     if (!isSourceId(raw)) {

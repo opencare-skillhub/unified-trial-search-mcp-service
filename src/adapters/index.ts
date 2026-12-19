@@ -15,6 +15,7 @@ import { SOURCE_IDS } from '../core/registry.js';
 import { IctrpAdapter } from './ictrp.js';
 import { CtvAdapter } from './ctv.js';
 import { CtgovAdapter } from './ctgov.js';
+import { CenterWatchAdapter } from './centerwatch.js';
 import { ChictrOnlineAdapter } from './chictr-online.js';
 import { ChictrPancreaticAdapter } from './chictr-pancreatic.js';
 import { ChinaDrugTrialsAdapter } from './chinadrugtrials.js';
@@ -45,6 +46,9 @@ export function createAdapters(options: FactoryOptions): AdapterBundle {
         break;
       case 'ctgov':
         adapters.set(id, new CtgovAdapter());
+        break;
+      case 'centerwatch':
+        adapters.set(id, new CenterWatchAdapter());
         break;
       case 'chictr_online':
         adapters.set(id, new ChictrOnlineAdapter());

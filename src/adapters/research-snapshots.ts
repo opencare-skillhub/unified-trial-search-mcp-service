@@ -321,7 +321,8 @@ export class ResearchSnapshotsAdapter {
 
     return {
       records: sliced,
-      rowsReturned: matchedRecords.length,
+      rowsReturned: sliced.length,
+      upstreamReportedTotal: matchedRecords.length,
       recordsIncomplete: matchedRecords.length > sliced.length || skipped.length > 0,
       truncated: matchedRecords.length > sliced.length,
       warnings,

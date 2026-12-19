@@ -49,6 +49,96 @@ export function isSafeRecordSegment(value: string): boolean {
 }
 
 /**
+ * Greater China location names (Mainland China + Hong Kong + Macau + Taiwan).
+ * Used uniformly across query translation and normalization so isChina never
+ * drops HK/MO/TW clinical trial sites.
+ */
+export const GREATER_CHINA_QUERY_COUNTRIES = [
+  'China',
+  'Hong Kong',
+  'Taiwan',
+  'Macau',
+  'Macao',
+] as const;
+
+const GREATER_CHINA_PATTERNS = [
+  /^china$/i,
+  /^people'?s republic of china$/i,
+  /^mainland china$/i,
+  /^hong\s*kong/i,
+  /^taiwan/i,
+  /^macau/i,
+  /^macao/i,
+  /^中国/,
+  /^香港/,
+  /^澳门/,
+  /^澳門/,
+  /^台湾/,
+  /^台灣/,
+];
+
+export function isGreaterChinaCountry(country: string): boolean {
+  const trimmed = country.trim();
+  if (!trimmed) return false;
+  return GREATER_CHINA_PATTERNS.some((re) => re.test(trimmed));
+}
+
+export function hasGreaterChinaLocation(countries?: readonly string[]): boolean {
+  if (!countries?.length) return false;
+  return countries.some((c) => isGreaterChinaCountry(c));
+}
+
+/**
+ * Normalizes a structured protocol number for cross-registry matching:
+ * strips whitespace and hyphens, uppercases, and enforces minimum length >= 4.
+ */
+export function normalizeProtocolNumber(value: string): string | undefined {
+  const cleaned = value.trim().toUpperCase().replace(/[\s\-_/]+/g, '');
+  if (cleaned.length < 4) return undefined;
+  return cleaned;
+}
+
+/**
+ * Splits a combined eligibility text block into inclusion and exclusion segments.
+ * Prevents exclusion criteria (e.g. "excluding pancreatic cancer") from triggering
+ * positive disease matches.
+ */
+export function splitEligibilityCriteria(text: string): { inclusion?: string; exclusion?: string } {
+  const trimmed = text.trim();
+  if (!trimmed) return {};
+  const excRe = /(?:^|\n)\s*(?:key\s+)?(?:exclusion\s+criteria|排除标准)\s*[:：]?/i;
+  const match = excRe.exec(trimmed);
+  if (!match) {
+    return { inclusion: trimmed };
+  }
+  const inc = trimmed.slice(0, match.index).trim();
+  const exc = trimmed.slice(match.index).trim();
+  return {
+    ...(inc ? { inclusion: inc } : {}),
+    ...(exc ? { exclusion: exc } : {}),
+  };
+}
+
+/**
+ * Checks whether a text contains a target term in a positive (non-negated) line,
+ * excluding any Exclusion Criteria section and lines containing negation cues.
+ */
+export function hasPositiveEligibilityMatch(text: string, termPatterns: readonly RegExp[]): boolean {
+  const { inclusion } = splitEligibilityCriteria(text);
+  const scope = inclusion ?? '';
+  if (!scope) return false;
+  const negationCue = /\b(?:exclud(?:e|ed|ing)|no\s+history\s+of|without|not\s+eligible|prior\s+history\s+of|except)\b|排除|除外|不包括|既往史|非胰腺/i;
+  for (const line of scope.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (termPatterns.some((re) => re.test(trimmed)) && !negationCue.test(trimmed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Normalizes a registry number for comparison. Case and separators vary across
  * sources; the identity of the registration itself does not.
  */
@@ -112,6 +202,17 @@ export function normalizeRecord(
   if (raw.phase?.length) record.phase = [...raw.phase];
   if (raw.sponsorOrInstitution?.length) record.sponsorOrInstitution = [...raw.sponsorOrInstitution];
   if (raw.countries?.length) record.countries = [...raw.countries];
+  if (raw.isChina !== undefined) record.isChina = raw.isChina;
+  else if (raw.countries?.length && hasGreaterChinaLocation(raw.countries)) record.isChina = true;
+  if (raw.protocolNumbers?.length) record.protocolNumbers = [...new Set(raw.protocolNumbers.map((p) => p.trim()).filter(Boolean))];
+  if (raw.acceptsHealthyVolunteers !== undefined) record.acceptsHealthyVolunteers = raw.acceptsHealthyVolunteers;
+  if (raw.sites?.length) record.sites = raw.sites.map((s) => ({ ...s }));
+  if (raw.briefSummary) record.briefSummary = raw.briefSummary;
+  if (raw.armGroupDescriptions?.length) record.armGroupDescriptions = [...raw.armGroupDescriptions];
+  if (raw.eligibilityCriteria) record.eligibilityCriteria = raw.eligibilityCriteria;
+  if (raw.inclusionCriteria) record.inclusionCriteria = raw.inclusionCriteria;
+  if (raw.exclusionCriteria) record.exclusionCriteria = raw.exclusionCriteria;
+  if (raw.aliases?.length) record.aliases = [...new Set(raw.aliases.map((a) => a.trim()).filter(Boolean))];
   if (raw.dates && Object.keys(raw.dates).length) record.dates = { ...raw.dates };
   if (raw.sourceUrl) record.sourceUrl = raw.sourceUrl;
   if (options.includeRawFields && raw.rawFields) record.rawFields = raw.rawFields;

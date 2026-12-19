@@ -247,8 +247,9 @@ export class Orchestrator {
           warnings: [...(result.warnings ?? [])],
         };
         if (result.upstreamReportedTotal !== undefined) completeness.upstreamReportedTotal = result.upstreamReportedTotal;
-        if (result.rowsReturned !== undefined) completeness.rowsReturned = result.rowsReturned;
+        completeness.rowsReturned = rows;
         if (result.recordsIncomplete !== undefined) completeness.recordsIncomplete = result.recordsIncomplete;
+        if (result.nextCursor) completeness.nextCursor = result.nextCursor;
         // Adapter-declared incompleteness is machine-readable and must reach the
         // caller: a partial scan that is reported as complete is a false answer.
         if (result.incompleteness?.length) {
@@ -494,7 +495,7 @@ export class Orchestrator {
   /** Status for every registry source, independent of a search call. */
   async status(sourceIds?: readonly string[], includeDiagnostics = false): Promise<SourceConclusion[]> {
     const enabled = this.options.enabledSources ?? new Set(this.options.adapters.keys());
-    const { sources } = resolveRequestedSources(sourceIds, enabled);
+    const { sources } = resolveRequestedSources(sourceIds, enabled, { includeOptional: true });
     const out: SourceConclusion[] = [];
     for (const descriptor of sources) {
       const adapter = this.options.adapters.get(descriptor.id);

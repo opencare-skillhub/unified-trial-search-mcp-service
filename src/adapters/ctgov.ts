@@ -2,7 +2,13 @@
  * ClinicalTrials.gov Official REST API v2 adapter.
  *
  * Queries https://clinicaltrials.gov/api/v2/studies directly without scraping
- * or credentials. Returns live authoritative NCT records.
+ * or credentials. Supports:
+ *  - Trimmed field sets (`list` / `screening` / `full`) for fast pagination
+ *  - Continuous `pageToken` cursor pagination (`pageCursor` -> `nextCursor`)
+ *  - `LastUpdatePostDate` incremental window (`updatedFrom` / `updatedTo`)
+ *  - Greater China `isChina` (`China` / `Hong Kong` / `Taiwan` / `Macau` / `Macao`)
+ *  - 3-way basket trial recall (`cond` ∪ `term` ∪ `EligibilityCriteria/ArmGroupDescription/BriefSummary`)
+ *  - Official NCT alias redirect tracking in `getDetail`
  */
 
 import {
@@ -18,10 +24,54 @@ import {
   type RegistryNumber,
   type SourceDescriptor,
   type SourceStatus,
+  type TrialSite,
 } from '../core/types.js';
 import { getDescriptor } from '../core/registry.js';
+import {
+  GREATER_CHINA_QUERY_COUNTRIES,
+  hasGreaterChinaLocation,
+  hasPositiveEligibilityMatch,
+  splitEligibilityCriteria,
+} from '../core/normalizer.js';
 
 const CTGOV_API_BASE = 'https://clinicaltrials.gov/api/v2/studies';
+const MAX_PAGE_SIZE = 200;
+const MAX_AUTO_PAGES = 10;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export const CTGOV_LIST_FIELDS = [
+  'NCTId',
+  'BriefTitle',
+  'OfficialTitle',
+  'Acronym',
+  'Condition',
+  'InterventionName',
+  'InterventionType',
+  'OverallStatus',
+  'Phase',
+  'LastUpdatePostDate',
+  'StudyFirstPostDate',
+  'StartDate',
+  'CompletionDate',
+  'OrgStudyId',
+  'SecondaryId',
+  'LeadSponsorName',
+  'LocationCountry',
+  'StudyType',
+] as const;
+
+export const CTGOV_SCREENING_FIELDS = [
+  ...CTGOV_LIST_FIELDS,
+  'ArmGroupDescription',
+  'BriefSummary',
+  'EligibilityCriteria',
+  'HealthyVolunteers',
+  'LocationFacility',
+  'LocationCity',
+  'LocationState',
+  'LocationStatus',
+  'LocationGeoPoint',
+] as const;
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -50,13 +100,31 @@ function mapStatusToken(raw: string): string {
   return aliases[upper] ?? upper;
 }
 
+function escapeEssieQuoted(value: string): string {
+  return value.replace(/"/g, '').trim();
+}
+
+function validateDateRange(fromRaw: string | undefined, toRaw: string | undefined, label: string): { from?: string; to?: string } {
+  const from = fromRaw?.trim();
+  const to = toRaw?.trim();
+  if (from && !DATE_RE.test(from)) {
+    throw new AdapterError('FAILED', 'INVALID_DATE_RANGE', `${label} 起始日期格式无效（${from}），请使用 YYYY-MM-DD。`);
+  }
+  if (to && !DATE_RE.test(to)) {
+    throw new AdapterError('FAILED', 'INVALID_DATE_RANGE', `${label} 结束日期格式无效（${to}），请使用 YYYY-MM-DD。`);
+  }
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
 function parseStudy(study: Record<string, unknown>): RawSourceRecord {
   const ps = (study['protocolSection'] ?? {}) as Record<string, unknown>;
   const idMod = (ps['identificationModule'] ?? {}) as Record<string, unknown>;
   const statusMod = (ps['statusModule'] ?? {}) as Record<string, unknown>;
+  const descMod = (ps['descriptionModule'] ?? {}) as Record<string, unknown>;
   const condMod = (ps['conditionsModule'] ?? {}) as Record<string, unknown>;
   const designMod = (ps['designModule'] ?? {}) as Record<string, unknown>;
   const armsMod = (ps['armsInterventionsModule'] ?? {}) as Record<string, unknown>;
+  const eligMod = (ps['eligibilityModule'] ?? {}) as Record<string, unknown>;
   const sponsorMod = (ps['sponsorCollaboratorsModule'] ?? {}) as Record<string, unknown>;
   const locMod = (ps['contactsLocationsModule'] ?? {}) as Record<string, unknown>;
 
@@ -81,6 +149,21 @@ function parseStudy(study: Record<string, unknown>): RawSourceRecord {
   const acronym = asString(idMod['acronym']);
   if (acronym) record.acronym = acronym;
 
+  const protocolNumbers: string[] = [];
+  const orgStudyId = asString((idMod['orgStudyIdInfo'] as Record<string, unknown> | undefined)?.['id']);
+  if (orgStudyId) protocolNumbers.push(orgStudyId);
+  const secondaryInfos = Array.isArray(idMod['secondaryIdInfos']) ? idMod['secondaryIdInfos'] : [];
+  for (const info of secondaryInfos) {
+    if (info && typeof info === 'object') {
+      const sid = asString((info as Record<string, unknown>)['id']);
+      if (sid && !protocolNumbers.includes(sid)) protocolNumbers.push(sid);
+    }
+  }
+  if (protocolNumbers.length) record.protocolNumbers = protocolNumbers;
+
+  const briefSummary = asString(descMod['briefSummary']);
+  if (briefSummary) record.briefSummary = briefSummary;
+
   const conditions = asStringArray(condMod['conditions']);
   if (conditions) record.conditionOrDisease = conditions;
 
@@ -89,6 +172,23 @@ function parseStudy(study: Record<string, unknown>): RawSourceRecord {
     .map((item) => (item && typeof item === 'object' ? asString((item as Record<string, unknown>)['name']) : undefined))
     .filter((v): v is string => Boolean(v));
   if (interventions.length) record.interventions = interventions;
+
+  const rawArmGroups = Array.isArray(armsMod['armGroups']) ? armsMod['armGroups'] : [];
+  const armDescriptions = rawArmGroups
+    .map((item) => (item && typeof item === 'object' ? asString((item as Record<string, unknown>)['description']) : undefined))
+    .filter((v): v is string => Boolean(v));
+  if (armDescriptions.length) record.armGroupDescriptions = armDescriptions;
+
+  const eligText = asString(eligMod['eligibilityCriteria']);
+  if (eligText) {
+    record.eligibilityCriteria = eligText;
+    const split = splitEligibilityCriteria(eligText);
+    if (split.inclusion) record.inclusionCriteria = split.inclusion;
+    if (split.exclusion) record.exclusionCriteria = split.exclusion;
+  }
+  if (typeof eligMod['healthyVolunteers'] === 'boolean') {
+    record.acceptsHealthyVolunteers = eligMod['healthyVolunteers'];
+  }
 
   const studyType = asString(designMod['studyType']);
   if (studyType) record.studyType = studyType;
@@ -110,7 +210,35 @@ function parseStudy(study: Record<string, unknown>): RawSourceRecord {
         .filter((v): v is string => Boolean(v)),
     ),
   );
-  if (countries.length) record.countries = countries;
+  if (countries.length) {
+    record.countries = countries;
+    record.isChina = hasGreaterChinaLocation(countries);
+  }
+
+  const sites: TrialSite[] = [];
+  for (const loc of rawLocations) {
+    if (!loc || typeof loc !== 'object') continue;
+    const obj = loc as Record<string, unknown>;
+    const name = asString(obj['facility']);
+    const city = asString(obj['city']);
+    const state = asString(obj['state']);
+    const country = asString(obj['country']);
+    const status = asString(obj['status']);
+    const geo = obj['geoPoint'] as Record<string, unknown> | undefined;
+    const lat = typeof geo?.['lat'] === 'number' ? (geo['lat'] as number) : undefined;
+    const lon = typeof geo?.['lon'] === 'number' ? (geo['lon'] as number) : undefined;
+    if (name || city || country) {
+      sites.push({
+        ...(name ? { name } : {}),
+        ...(city ? { city } : {}),
+        ...(state ? { state } : {}),
+        ...(country ? { country } : {}),
+        ...(status ? { status } : {}),
+        ...(lat !== undefined && lon !== undefined ? { lat, lon } : {}),
+      });
+    }
+  }
+  if (sites.length) record.sites = sites;
 
   const started = asString((statusMod['startDateStruct'] as Record<string, unknown> | undefined)?.['date']);
   const updated = asString((statusMod['lastUpdatePostDateStruct'] as Record<string, unknown> | undefined)?.['date']);
@@ -130,10 +258,24 @@ function parseStudy(study: Record<string, unknown>): RawSourceRecord {
 export class CtgovAdapter {
   readonly descriptor: SourceDescriptor;
   private readonly fetchImpl: typeof fetch;
+  private readonly pageDelayMs: number;
 
-  constructor(options?: { fetchImpl?: typeof fetch }) {
+  constructor(options?: { fetchImpl?: typeof fetch; pageDelayMs?: number }) {
     this.descriptor = getDescriptor('ctgov');
     this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.pageDelayMs = options?.pageDelayMs ?? 300;
+  }
+
+  private async delay(ms: number, signal: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal.aborted) return;
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, ms);
+      const onAbort = () => {
+        clearTimeout(t);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   private async fetchJson(url: string, ctx: AdapterContext, allow404 = false): Promise<Record<string, unknown> | undefined> {
@@ -144,7 +286,7 @@ export class CtgovAdapter {
         signal: ctx.signal,
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'unified-trial-mcp/0.4.0',
+          'User-Agent': 'unified-trial-mcp/0.5.0',
         },
       });
     } catch (error) {
@@ -186,18 +328,30 @@ export class CtgovAdapter {
     }
   }
 
-  async search(query: CanonicalQuery, ctx: AdapterContext): Promise<AdapterSearchResult> {
+  private buildBaseParams(
+    query: CanonicalQuery,
+    pageSize: number,
+    options?: { overrideCond?: string; overrideTerm?: string; extraAdvanced?: string; includeCountTotal?: boolean },
+  ): URLSearchParams {
     const params = new URLSearchParams();
     params.set('format', 'json');
-    params.set('countTotal', 'true');
+    if (options?.includeCountTotal !== false) params.set('countTotal', 'true');
+    params.set('pageSize', String(Math.max(1, Math.min(pageSize, MAX_PAGE_SIZE))));
 
-    const limit = Math.max(1, Math.min(query.limit ?? 20, this.descriptor.maxResults));
-    params.set('pageSize', String(limit));
+    if (query.fieldSet === 'list') {
+      params.set('fields', CTGOV_LIST_FIELDS.join(','));
+    } else if (query.fieldSet === 'screening') {
+      params.set('fields', CTGOV_SCREENING_FIELDS.join(','));
+    }
 
     const termParts: string[] = [];
-    if (query.keyword?.trim()) termParts.push(query.keyword.trim());
-    if (query.keywords?.length) termParts.push(...query.keywords.map((k) => k.trim()).filter(Boolean));
-    if (query.terms?.trim()) termParts.push(query.terms.trim());
+    if (options?.overrideTerm !== undefined) {
+      if (options.overrideTerm.trim()) termParts.push(options.overrideTerm.trim());
+    } else {
+      if (query.keyword?.trim()) termParts.push(query.keyword.trim());
+      if (query.keywords?.length) termParts.push(...query.keywords.map((k) => k.trim()).filter(Boolean));
+      if (query.terms?.trim()) termParts.push(query.terms.trim());
+    }
     if (query.phase?.length) {
       const phases = query.phase.map((p) => p.trim()).filter(Boolean);
       if (phases.length === 1) termParts.push(phases[0]!);
@@ -205,65 +359,236 @@ export class CtgovAdapter {
     }
     if (termParts.length) params.set('query.term', termParts.join(' '));
 
-    if (query.condition?.trim()) params.set('query.cond', query.condition.trim());
+    const cond = options?.overrideCond !== undefined ? options.overrideCond.trim() : query.condition?.trim();
+    if (cond) params.set('query.cond', cond);
 
-    if (query.country?.trim()) params.set('query.locn', query.country.trim());
-    else if (query.isChina === true) params.set('query.locn', 'China');
+    const advancedClauses: string[] = [];
+    if (query.country?.trim()) {
+      params.set('query.locn', query.country.trim());
+    } else if (query.isChina === true) {
+      const locList = GREATER_CHINA_QUERY_COUNTRIES.map((c) => `"${c}"`).join(' OR ');
+      advancedClauses.push(`AREA[LocationCountry](${locList})`);
+    }
 
     if (query.status?.length) {
       params.set('filter.overallStatus', query.status.map(mapStatusToken).join(','));
     }
 
-    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
     if (query.startDateFrom || query.startDateTo) {
-      const rawFrom = query.startDateFrom?.trim();
-      const rawTo = query.startDateTo?.trim();
-      const from = rawFrom && dateRe.test(rawFrom) ? rawFrom : undefined;
-      const to = rawTo && dateRe.test(rawTo) ? rawTo : undefined;
-      if ((rawFrom && !from) || (rawTo && !to)) {
-        throw new AdapterError('FAILED', 'INVALID_DATE_RANGE', '日期范围格式无效，请使用 YYYY-MM-DD。');
-      }
-      params.set('filter.advanced', `AREA[StartDate]RANGE[${from ?? 'MIN'},${to ?? 'MAX'}]`);
+      const { from, to } = validateDateRange(query.startDateFrom, query.startDateTo, 'startDate');
+      advancedClauses.push(`AREA[StartDate]RANGE[${from ?? 'MIN'},${to ?? 'MAX'}]`);
     }
 
-    if (!params.has('query.term') && !params.has('query.cond') && !params.has('query.locn') && !params.has('filter.overallStatus')) {
+    if (query.updatedFrom || query.updatedTo) {
+      const { from, to } = validateDateRange(query.updatedFrom, query.updatedTo, 'updatedDate');
+      advancedClauses.push(`AREA[LastUpdatePostDate]RANGE[${from ?? 'MIN'},${to ?? 'MAX'}]`);
+    }
+
+    if (options?.extraAdvanced) {
+      advancedClauses.push(options.extraAdvanced);
+    }
+
+    if (advancedClauses.length) {
+      params.set('filter.advanced', advancedClauses.join(' AND '));
+    }
+
+    return params;
+  }
+
+  private async fetchPaginated(
+    baseParams: URLSearchParams,
+    targetLimit: number,
+    initialCursor: string | undefined,
+    ctx: AdapterContext,
+  ): Promise<{
+    records: RawSourceRecord[];
+    totalCount?: number;
+    nextCursor?: string;
+    pagesFetched: number;
+    warnings: string[];
+  }> {
+    const records: RawSourceRecord[] = [];
+    const warnings: string[] = [];
+    let totalCount: number | undefined;
+    let cursor = initialCursor?.trim() || undefined;
+    let pagesFetched = 0;
+
+    while (records.length < targetLimit && pagesFetched < MAX_AUTO_PAGES) {
+      if (pagesFetched > 0) await this.delay(this.pageDelayMs, ctx.signal);
+      const remaining = targetLimit - records.length;
+      const pageParams = new URLSearchParams(baseParams);
+      pageParams.set('pageSize', String(Math.min(remaining, MAX_PAGE_SIZE)));
+      if (cursor) {
+        pageParams.set('pageToken', cursor);
+        // Subsequent pages do not need totalCount recalculated.
+        pageParams.delete('countTotal');
+      }
+
+      const payload = (await this.fetchJson(`${CTGOV_API_BASE}?${pageParams.toString()}`, ctx))!;
+      pagesFetched += 1;
+      if (totalCount === undefined && typeof payload['totalCount'] === 'number') {
+        totalCount = payload['totalCount'] as number;
+      }
+
+      const studies = Array.isArray(payload['studies']) ? payload['studies'] : [];
+      for (const item of studies) {
+        if (!item || typeof item !== 'object') continue;
+        try {
+          records.push(parseStudy(item as Record<string, unknown>));
+        } catch (error) {
+          warnings.push((error as Error).message);
+        }
+      }
+
+      cursor = asString(payload['nextPageToken']);
+      if (!cursor || studies.length === 0) break;
+    }
+
+    return {
+      records: records.slice(0, targetLimit),
+      ...(totalCount !== undefined ? { totalCount } : {}),
+      ...(cursor ? { nextCursor: cursor } : {}),
+      pagesFetched,
+      warnings,
+    };
+  }
+
+  async search(query: CanonicalQuery, ctx: AdapterContext): Promise<AdapterSearchResult> {
+    const targetLimit = Math.max(1, Math.min(query.limit ?? 20, this.descriptor.maxResults));
+    const warnings: string[] = [];
+    if ((query.offset ?? 0) > 0 && !query.pageCursor) {
+      warnings.push('ClinicalTrials.gov API v2 使用游标分页（pageCursor），数值 offset 未跳过首页，请传入上一页返回的 nextCursor。');
+    }
+
+    if (query.basketRecall) {
+      return this.searchBasketRecall(query, targetLimit, warnings, ctx);
+    }
+
+    const baseParams = this.buildBaseParams(query, targetLimit);
+    if (
+      !baseParams.has('query.term') &&
+      !baseParams.has('query.cond') &&
+      !baseParams.has('query.locn') &&
+      !baseParams.has('filter.overallStatus') &&
+      !baseParams.has('filter.advanced')
+    ) {
       throw new AdapterError('FAILED', 'CTGOV_QUERY_REQUIRED', 'ClinicalTrials.gov 需要至少一个检索条件。');
     }
 
-    const payload = (await this.fetchJson(`${CTGOV_API_BASE}?${params.toString()}`, ctx))!;
-    const studies = Array.isArray(payload['studies']) ? payload['studies'] : [];
-    const totalCount = typeof payload['totalCount'] === 'number' ? (payload['totalCount'] as number) : undefined;
+    const fetched = await this.fetchPaginated(baseParams, targetLimit, query.pageCursor, ctx);
+    warnings.push(...fetched.warnings);
 
-    const records: RawSourceRecord[] = [];
-    const warnings: string[] = [];
-    if ((query.offset ?? 0) > 0) {
-      warnings.push('ClinicalTrials.gov API v2 使用游标分页（pageToken），数值 offset 未跳过首页，仅返回首页结果。');
-    }
-
-    for (const item of studies) {
-      if (!item || typeof item !== 'object') continue;
-      try {
-        records.push(parseStudy(item as Record<string, unknown>));
-      } catch (error) {
-        warnings.push((error as Error).message);
-      }
-    }
-
-    const hasNextPage = Boolean(payload['nextPageToken']);
-    const truncated = (totalCount !== undefined && totalCount > records.length) || hasNextPage;
+    const hasNextPage = Boolean(fetched.nextCursor);
+    const truncated = (fetched.totalCount !== undefined && fetched.totalCount > fetched.records.length) || hasNextPage;
     return {
-      records,
-      rowsReturned: totalCount ?? records.length,
-      ...(totalCount !== undefined ? { upstreamReportedTotal: totalCount } : {}),
+      records: fetched.records,
+      rowsReturned: fetched.records.length,
+      ...(fetched.totalCount !== undefined ? { upstreamReportedTotal: fetched.totalCount } : {}),
       recordsIncomplete: truncated,
       truncated,
+      ...(fetched.nextCursor ? { nextCursor: fetched.nextCursor } : {}),
       warnings,
       retrievedAt: new Date().toISOString(),
       coverage: {
         apiVersion: 'v2',
-        totalCount: totalCount ?? null,
-        returned: records.length,
+        fieldSet: query.fieldSet ?? 'full',
+        pagesFetched: fetched.pagesFetched,
+        totalCount: fetched.totalCount ?? null,
+        returned: fetched.records.length,
         hasNextPage,
+        ...(fetched.nextCursor ? { nextCursor: fetched.nextCursor } : {}),
+      },
+    };
+  }
+
+  /**
+   * 3-way basket trial recall: merges `query.cond` ∪ `query.term` ∪
+   * `AREA[EligibilityCriteria / ArmGroupDescription / BriefSummary]`, deduplicating
+   * by NCT ID and guarding Path 3 against exclusion-only mentions.
+   */
+  private async searchBasketRecall(
+    query: CanonicalQuery,
+    targetLimit: number,
+    initialWarnings: string[],
+    ctx: AdapterContext,
+  ): Promise<AdapterSearchResult> {
+    const anchor = query.condition?.trim() || query.keyword?.trim() || query.keywords?.join(' ').trim() || query.terms?.trim();
+    if (!anchor) {
+      throw new AdapterError('FAILED', 'CTGOV_QUERY_REQUIRED', '篮子召回模式需要 condition 或 keyword。');
+    }
+
+    const effectiveQuery: CanonicalQuery = {
+      ...query,
+      fieldSet: query.fieldSet ?? 'screening',
+    };
+    const quoted = escapeEssieQuoted(anchor);
+    const areaExpr = `(AREA[EligibilityCriteria]"${quoted}" OR AREA[ArmGroupDescription]"${quoted}" OR AREA[BriefSummary]"${quoted}")`;
+
+    const condParams = this.buildBaseParams(effectiveQuery, targetLimit, { overrideCond: anchor, overrideTerm: '' });
+    const termParams = this.buildBaseParams(effectiveQuery, targetLimit, { overrideCond: '', overrideTerm: anchor });
+    const areaParams = this.buildBaseParams(effectiveQuery, targetLimit, {
+      overrideCond: '',
+      overrideTerm: '',
+      extraAdvanced: areaExpr,
+    });
+
+    const [condRes, termRes, areaRes] = await Promise.all([
+      this.fetchPaginated(condParams, targetLimit, undefined, ctx),
+      this.fetchPaginated(termParams, targetLimit, undefined, ctx),
+      this.fetchPaginated(areaParams, targetLimit, undefined, ctx),
+    ]);
+
+    const warnings = [...initialWarnings, ...condRes.warnings, ...termRes.warnings, ...areaRes.warnings];
+    const seen = new Map<string, RawSourceRecord>();
+    for (const r of [...condRes.records, ...termRes.records]) {
+      if (!seen.has(r.sourceRecordId)) seen.set(r.sourceRecordId, r);
+    }
+
+    const anchorRe = new RegExp(anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    let filteredExclusionOnly = 0;
+    for (const r of areaRes.records) {
+      if (seen.has(r.sourceRecordId)) continue;
+      // Guard against studies where the term only appears in Exclusion Criteria.
+      const positiveArmOrSummary =
+        (r.armGroupDescriptions ?? []).some((d) => anchorRe.test(d)) ||
+        Boolean(r.briefSummary && anchorRe.test(r.briefSummary));
+      const positiveElig = r.eligibilityCriteria ? hasPositiveEligibilityMatch(r.eligibilityCriteria, [anchorRe]) : true;
+      if (positiveArmOrSummary || positiveElig) {
+        seen.set(r.sourceRecordId, r);
+      } else {
+        filteredExclusionOnly += 1;
+      }
+    }
+
+    if (filteredExclusionOnly > 0) {
+      warnings.push(`三路篮子召回已过滤 ${filteredExclusionOnly} 条仅在排除/否定语境中提及检索词的记录。`);
+    }
+
+    const merged = Array.from(seen.values()).slice(0, targetLimit);
+    const anyMore = Boolean(condRes.nextCursor || termRes.nextCursor || areaRes.nextCursor) || seen.size > merged.length;
+    return {
+      records: merged,
+      rowsReturned: merged.length,
+      upstreamReportedTotal: seen.size,
+      recordsIncomplete: anyMore,
+      truncated: anyMore,
+      warnings,
+      retrievedAt: new Date().toISOString(),
+      coverage: {
+        apiVersion: 'v2',
+        fieldSet: effectiveQuery.fieldSet,
+        basketRecall: true,
+        basketRecallPaths: {
+          condCount: condRes.records.length,
+          condTotal: condRes.totalCount ?? null,
+          termCount: termRes.records.length,
+          termTotal: termRes.totalCount ?? null,
+          areaCount: areaRes.records.length,
+          areaTotal: areaRes.totalCount ?? null,
+          filteredExclusionOnly,
+          unionCount: seen.size,
+        },
+        returned: merged.length,
       },
     };
   }
@@ -281,7 +606,12 @@ export class CtgovAdapter {
     }
 
     const record = parseStudy(payload);
-    return { record, rawFields: payload, warnings: [] };
+    const warnings: string[] = [];
+    if (record.sourceRecordId.toUpperCase() !== nctId) {
+      record.aliases = [nctId];
+      warnings.push(`ClinicalTrials.gov 发生官方别名重定向：请求 ${nctId}，权威主登记号为 ${record.sourceRecordId}。`);
+    }
+    return { record, rawFields: payload, warnings };
   }
 
   async getEvidence(id: string, request: EvidenceRequest, ctx: AdapterContext): Promise<AdapterEvidenceResult> {
@@ -295,7 +625,7 @@ export class CtgovAdapter {
         capturedAt: new Date().toISOString(),
       },
     ];
-    return { refs, warnings: [] };
+    return { refs, warnings: detail.warnings ?? [] };
   }
 
   async getStatus(_ctx: AdapterContext): Promise<SourceStatus> {
@@ -306,7 +636,7 @@ export class CtgovAdapter {
       available: true,
       state: 'SUCCESS',
       reasonCode: 'OK',
-      explanation: 'ClinicalTrials.gov 官方 API v2 在线入口就绪（全球实时全量库，无需凭证）。',
+      explanation: 'ClinicalTrials.gov 官方 API v2 在线入口就绪（支持双字段集、游标分页、更新日增量与大中华口径）。',
       freshness: { kind: this.descriptor.freshness },
       coverage: {
         scope: this.descriptor.scope,
