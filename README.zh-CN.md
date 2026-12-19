@@ -7,8 +7,8 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.13-brightgreen)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio-8A2BE2)](https://modelcontextprotocol.io/)
-[![Tests](https://img.shields.io/badge/测试-80%20通过-success)](#测试)
-[![Sources](https://img.shields.io/badge/数据源-8%20个通道-orange)](#八个数据通道)
+[![Tests](https://img.shields.io/badge/测试-89%20通过-success)](#测试)
+[![Sources](https://img.shields.io/badge/数据源-9%20个通道-orange)](#九个数据通道)
 [![Tools](https://img.shields.io/badge/MCP%20工具-7%20个-blueviolet)](#七个-mcp-工具)
 
 **一个 MCP 入口，同时检索八个临床试验通道 —— 并且绝不对"没查到"的事撒谎。**
@@ -66,18 +66,19 @@
 登记平台三条主线全部打通，并且独家提供 **NMPA／ChinaDrugTrials 的研究者（PI）信息**，
 这是其他任何临床试验 MCP 都拿不到的数据。
 
-## 八个数据通道
+## 九个数据通道
 
 | 来源 ID | 通道 | 类型 | 擅长什么 |
 |---|---|---|---|
-| `ctgov` | ClinicalTrials.gov API v2 | 官方实时 REST API | 全球权威全量实时库，无需凭证 |
+| `ctgov` | ClinicalTrials.gov API v2 | 官方实时 REST API | 全球权威全量实时库（双字段集/游标/更新日增量/大中华口径/三路篮子召回） |
 | `ictrp` | WHO ICTRP | 在线聚合 | 全球广度，天然多注册库 |
-| `ctv` | Veeva CTV | 在线 + 本地 FTS | ClinicalTrials.gov 深度，本地索引快 |
-| `chictr_online` | ChiCTR | 在线 | 中国注册试验，实时 |
+| `ctv` | Veeva CTV | 常驻进程 + 本地 FTS | ClinicalTrials.gov 深度，热查询 3–4 ms |
+| `centerwatch` | CenterWatch CTLS | 独立按需源（默认关闭） | 地理距离、中心坐标、远程参与及拆分入排条件 |
+| `chictr_online` | ChiCTR | 在线 | 中国注册试验，实时（含 405 阻断识别） |
 | `chictr_pancreatic_archive` | ChiCTR 离线语料 | 离线 SQLite | 468 条胰腺癌记录 + 原始 HTML，**数据截止 2026-10-04** |
-| `chinadrugtrials` | ChinaDrugTrials | 受控抓取 | **含研究者（PI）信息** |
+| `chinadrugtrials` | ChinaDrugTrials | 受控抓取 | **含研究者（PI）信息**、细分招募状态与标准字段映射 |
 | `xyb_chinadrugtrials_archive` | 小胰宝归档 | 离线数据包 | 139 条胰腺癌记录，结构化章节，**数据截止 2026-09-28** |
-| `research_cancer_snapshots` | 多癌种研究快照（2026） | 离线 SQLite | 宫颈/结直肠/食管/胃/卵巢癌研究快照，只读 |
+| `research_cancer_snapshots` | 多癌种研究快照（2026） | 离线 SQLite | 宫颈/结直肠/食管/胃/卵巢癌研究快照（1,220 条），只读 |
 
 ### 获取离线语料
 
@@ -503,8 +504,8 @@ npm test
 ```
 
 ```
-# tests 80
-# pass 79
+# tests 89
+# pass 88
 # fail 0
 # skipped 1
 ```
