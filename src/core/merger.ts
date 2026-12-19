@@ -232,10 +232,11 @@ const SOURCE_PRIORITY: Record<SourceId, number> = {
   chictr_online: 1,
   ctgov: 2,
   ctv: 3,
-  ictrp: 4,
-  chictr_pancreatic_archive: 5,
-  xyb_chinadrugtrials_archive: 6,
-  research_cancer_snapshots: 7,
+  centerwatch: 4,
+  ictrp: 5,
+  chictr_pancreatic_archive: 6,
+  xyb_chinadrugtrials_archive: 7,
+  research_cancer_snapshots: 8,
 };
 
 function compareCanonicalForHead(a: CanonicalTrialRecord, b: CanonicalTrialRecord): number {

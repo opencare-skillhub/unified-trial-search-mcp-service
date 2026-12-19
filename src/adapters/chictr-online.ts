@@ -54,6 +54,12 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 /** ChiCTR registration numbers look like `ChiCTR1800020401`. */
 const REGISTRATION_PATTERN = /^ChiCTR\d{8,}$/i;
 
+/** Detects HTTP 405 / WAF block pages embedded in upstream bodies. */
+export function isChictr405Blocked(payload: unknown): boolean {
+  const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload ?? '');
+  return /\b405\s+Not\s+Allowed\b|HTTP\s*405|status["']?\s*[:=]\s*405|访问被拒绝.*405|tengine.*405/i.test(serialized);
+}
+
 export class ChictrOnlineAdapter {
   readonly descriptor: SourceDescriptor;
 
@@ -217,6 +223,14 @@ export class ChictrOnlineAdapter {
 
     // The upstream returns either a bare array or a sidecar envelope.
     const payload = outcome.payload;
+    if (isChictr405Blocked(payload)) {
+      throw new AdapterError(
+        'DENIED',
+        'CHICTR_WAF_405_BLOCKED',
+        'ChiCTR 上游返回 405 阻断内容；已停止外部请求并保留原有数据，不视为无命中。',
+        { fixHint: '稍后重试或通过人工浏览器核验；本服务不会绕过 WAF 阻断。' },
+      );
+    }
     let items: unknown[];
     let upstreamTotal: number | undefined;
     let totalPages: number | undefined;
@@ -259,7 +273,7 @@ export class ChictrOnlineAdapter {
 
     const result: AdapterSearchResult = {
       records,
-      rowsReturned: upstreamTotal ?? records.length,
+      rowsReturned: records.length,
       recordsIncomplete: upstreamTotal !== undefined && upstreamTotal > records.length,
       truncated: upstreamTotal !== undefined && upstreamTotal > records.length,
       warnings,
@@ -320,6 +334,14 @@ export class ChictrOnlineAdapter {
     if (!payload) {
       throw new AdapterError('FAILED', 'UPSTREAM_ENVELOPE_UNRECOGNISED', 'ChiCTR 详情响应不是对象。');
     }
+    if (isChictr405Blocked(payload)) {
+      throw new AdapterError(
+        'DENIED',
+        'CHICTR_WAF_405_BLOCKED',
+        `ChiCTR 详情响应包含 405 阻断正文（${registrationNumber}）；已拒绝覆盖旧数据。`,
+        { fixHint: '稍后重试或改查离线语料；本服务不会绕过 WAF 阻断。' },
+      );
+    }
     if (payload['error']) {
       // An upstream `error` field is not evidence that the record is absent. It
       // is equally what an expired session, a throttle or a WAF page returns,
@@ -344,6 +366,8 @@ export class ChictrOnlineAdapter {
     const record: RawSourceRecord = {
       sourceRecordId,
       registryNumbers,
+      countries: ['China'],
+      isChina: true,
       sourceUrl: projectId
         ? `https://www.chictr.org.cn/showproj.html?proj=${encodeURIComponent(projectId)}`
         : `https://www.chictr.org.cn/showproj.html?proj=${encodeURIComponent(registrationNumber)}`,
@@ -353,7 +377,9 @@ export class ChictrOnlineAdapter {
     if (title) record.title = title;
     const titleEn = asString(basicInfo['title_en']) ?? asString(basicInfo['scientific_title_en']);
     if (titleEn) record.publicTitle = titleEn;
-    const status = asString(basicInfo['registration_status']);
+    const phase = asString(basicInfo['study_phase']) ?? asString(basicInfo['phase']);
+    if (phase) record.phase = [phase];
+    const status = asString(basicInfo['recruitment_status']) ?? asString(basicInfo['registration_status']);
     if (status) record.recruitmentStatus = status;
     const registered = asString(basicInfo['registration_date']);
     const updated = asString(basicInfo['last_update_date']);

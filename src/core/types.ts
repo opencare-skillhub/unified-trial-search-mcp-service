@@ -8,6 +8,7 @@ export type SourceId =
   | 'ictrp'
   | 'ctv'
   | 'ctgov'
+  | 'centerwatch'
   | 'chictr_online'
   | 'chictr_pancreatic_archive'
   | 'chinadrugtrials'
@@ -58,7 +59,7 @@ export function wasQueried(state: SourceState): boolean {
   return QUERIED_STATES.includes(state);
 }
 
-export type SourceKind = 'mcp' | 'sqlite' | 'archive' | 'controlled_scraper' | 'rest_api';
+export type SourceKind = 'mcp' | 'sqlite' | 'archive' | 'controlled_scraper' | 'rest_api' | 'python_cli';
 
 export type FreshnessKind =
   | 'cached_network'
@@ -80,9 +81,28 @@ export interface CanonicalQuery {
   isChina?: boolean;
   startDateFrom?: string;
   startDateTo?: string;
+  updatedFrom?: string;
+  updatedTo?: string;
+  pageCursor?: string;
+  fieldSet?: 'list' | 'screening' | 'full';
+  basketRecall?: boolean;
+  lat?: number;
+  lon?: number;
+  distance?: string;
+  remote?: boolean;
   sourceIds?: SourceId[];
   limit?: number;
   offset?: number;
+}
+
+export interface TrialSite {
+  name?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  status?: string;
+  lat?: number;
+  lon?: number;
 }
 
 export interface RegistryNumber {
@@ -115,6 +135,16 @@ export interface CanonicalTrialRecord {
   phase?: string[];
   sponsorOrInstitution?: string[];
   countries?: string[];
+  isChina?: boolean;
+  protocolNumbers?: string[];
+  acceptsHealthyVolunteers?: boolean;
+  sites?: TrialSite[];
+  briefSummary?: string;
+  armGroupDescriptions?: string[];
+  eligibilityCriteria?: string;
+  inclusionCriteria?: string;
+  exclusionCriteria?: string;
+  aliases?: string[];
   dates?: { registered?: string; started?: string; updated?: string; completed?: string };
   sourceUrl?: string;
   provenance: {
@@ -171,6 +201,7 @@ export interface SourceConclusion {
     upstreamReportedTotal?: number;
     rowsReturned?: number;
     recordsIncomplete?: boolean;
+    nextCursor?: string;
     warnings: string[];
   };
   fixHint?: string;
@@ -222,6 +253,7 @@ export interface AdapterSearchResult {
   rowsReturned?: number;
   recordsIncomplete?: boolean;
   truncated?: boolean;
+  nextCursor?: string;
   retrievedAt?: string;
   indexedAt?: string;
   scrapedAt?: string;
@@ -265,6 +297,16 @@ export interface RawSourceRecord {
   phase?: string[];
   sponsorOrInstitution?: string[];
   countries?: string[];
+  isChina?: boolean;
+  protocolNumbers?: string[];
+  acceptsHealthyVolunteers?: boolean;
+  sites?: TrialSite[];
+  briefSummary?: string;
+  armGroupDescriptions?: string[];
+  eligibilityCriteria?: string;
+  inclusionCriteria?: string;
+  exclusionCriteria?: string;
+  aliases?: string[];
   dates?: { registered?: string; started?: string; updated?: string; completed?: string };
   sourceUrl?: string;
   acronym?: string;
@@ -399,6 +441,7 @@ export interface ResolvedPaths {
   xybArchive?: string;
   chinadrugtrialsArchive?: string;
   researchSnapshotsDir?: string;
+  centerwatchCliDir?: string;
   evidenceRoots: string[];
 }
 

@@ -7,8 +7,8 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.13-brightgreen)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio-8A2BE2)](https://modelcontextprotocol.io/)
-[![Tests](https://img.shields.io/badge/tests-80%20passing-success)](#testing)
-[![Sources](https://img.shields.io/badge/sources-8%20channels-orange)](#the-eight-channels)
+[![Tests](https://img.shields.io/badge/tests-89%20passing-success)](#testing)
+[![Sources](https://img.shields.io/badge/sources-9%20channels-orange)](#the-nine-channels)
 [![Tools](https://img.shields.io/badge/MCP%20tools-7-blueviolet)](#the-seven-mcp-tools)
 
 **One MCP endpoint that searches eight clinical-trial channels at once — and never lies about what it did not find.**
@@ -62,18 +62,19 @@ That single rule turns out to drive almost every design decision below.
 | Secrets in config | often | ✅ separate `cookie.env`, mode 0600, never printed |
 | New-environment setup | manual, 5 services | ✅ **one registration** + `doctor` + guided `bootstrap` |
 
-## The eight channels
+## The nine channels
 
 | Source ID | Channel | Kind | What it is good at |
 |---|---|---|---|
-| `ctgov` | ClinicalTrials.gov API v2 | live REST API | authoritative global registry, zero setup |
+| `ctgov` | ClinicalTrials.gov API v2 | live REST API | authoritative global registry (field sets, cursor pagination, Greater China, 3-way basket recall) |
 | `ictrp` | WHO ICTRP | online aggregator | global breadth; multi-registry by design |
-| `ctv` | Veeva CTV | online + local FTS | CT.gov depth, fast local index |
-| `chictr_online` | ChiCTR | online | Chinese registered trials, live |
+| `ctv` | Veeva CTV | persistent worker + local FTS | CT.gov depth, 3–4 ms warm queries |
+| `centerwatch` | CenterWatch CTLS | on-demand standalone (opt-in) | geo-distance, site coordinates, remote trials, split eligibility |
+| `chictr_online` | ChiCTR | online | Chinese registered trials, live (with 405 block detection) |
 | `chictr_pancreatic_archive` | ChiCTR corpus | offline SQLite | 468 pancreatic records + raw HTML, **data cutoff 2026-10-04** |
-| `chinadrugtrials` | ChinaDrugTrials | controlled scrape | **contains PI / investigator data** |
+| `chinadrugtrials` | ChinaDrugTrials | controlled scrape | **contains PI / investigator data**, detailed recruitment status & standard fields |
 | `xyb_chinadrugtrials_archive` | XYB archive | offline package | 139 pancreatic records, structured sections, **data cutoff 2026-09-28** |
-| `research_cancer_snapshots` | Multi-cancer snapshots (2026) | offline SQLite | cervical/colorectal/esophageal/gastric/ovarian 2026 snapshots |
+| `research_cancer_snapshots` | Multi-cancer snapshots (2026) | offline SQLite | cervical/colorectal/esophageal/gastric/ovarian 2026 snapshots (1,220 records) |
 
 Together these cover the global registries, the Chinese registries, and the CDE drug-trial platform —
 including the **NMPA/ChinaDrugTrials investigator information** that no other MCP surfaces.

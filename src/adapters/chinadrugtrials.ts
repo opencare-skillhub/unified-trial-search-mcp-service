@@ -130,6 +130,24 @@ interface ParsedRow {
 }
 
 /**
+ * Reusable list-stage pre-screener for domestic queues (CDE / ChiCTR).
+ * Flags healthy-volunteer BE studies and benign non-oncology cues so backfill
+ * pipelines can avoid spending detail-page WAF budget on obvious non-targets.
+ */
+export function prescreenDomesticCandidate(input: {
+  title?: string;
+  indication?: string;
+  drugName?: string;
+  studyType?: string;
+}): { excluded: boolean; reasons: string[] } {
+  const hay = [input.title, input.indication, input.drugName, input.studyType].filter(Boolean).join(' ');
+  const reasons: string[] = [];
+  if (/生物等效性|空腹.*餐后|餐后.*空腹|\bBE\s*试验|\bBE\b/i.test(hay)) reasons.push('bioequivalence');
+  if (/健康受试者|健康志愿者|健康成年|健康人/.test(hay)) reasons.push('healthy_volunteers');
+  return { excluded: reasons.length > 0, reasons };
+}
+
+/**
  * Parses a ChinaDrugTrials detail page into flat fields plus nested sections.
  *
  * The page is genuinely structured: section headings are
@@ -142,6 +160,29 @@ interface ParsedRow {
  *
  * As with the archive JSON, the nested section form is authoritative.
  */
+/**
+ * Extracts the detailed recruitment status sitting as bare text between
+ * `<div class="sDPTit2">1、试验状态</div>` and the following `<div`/`<table`
+ * (e.g. `进行中（招募中）`, `进行中（尚未招募）`, `进行中（招募完成）`).
+ * The headline `基本信息.试验状态` only shows coarse `进行中`, so this sub-block
+ * is the authoritative recruitment status on CDE detail pages.
+ */
+export function extractCdeDetailStatus(html: string): string | undefined {
+  const match =
+    /<div[^>]*class=["'][^"']*sDPTit2[^"']*["'][^>]*>\s*1[、.]\s*试验状态\s*<\/div>([\s\S]*?)<(?:div|table)\b/i.exec(html);
+  if (!match) return undefined;
+  const cleaned = stripTags(match[1] ?? '').replace(/\s*([（(])\s*/g, '$1').replace(/\s*([）)])\s*/g, '$1').trim();
+  return cleaned || undefined;
+}
+
+/** Cleans CDE phase values like `其它 其他说明:IB/II期` into normalized display form. */
+export function cleanCdePhase(raw: string): string {
+  const compact = raw.replace(/\s+/g, ' ').trim();
+  const extra = /其他说明[:：]\s*(.+)$/.exec(compact);
+  if (extra && extra[1]?.trim()) return extra[1].trim();
+  return compact;
+}
+
 function parseDetailPage(html: string): {
   fields: Record<string, string>;
   sections: Record<string, Record<string, string>>;
@@ -185,6 +226,13 @@ function parseDetailPage(html: string): {
     const value = stripTags(match[4] ?? '').trim();
     if (!label || !value || value === '企业选择不公示') continue;
     put(label, value);
+  }
+
+  const detailedStatus = extractCdeDetailStatus(html);
+  if (detailedStatus) {
+    const statusSec = sections['六、试验状态信息'] ?? (sections['六、试验状态信息'] = {});
+    statusSec['1、试验状态'] = detailedStatus;
+    fields['试验状态'] = detailedStatus;
   }
 
   return { fields, sections };
@@ -369,6 +417,9 @@ export class ChinaDrugTrialsAdapter {
   private buildForm(keyword: string, page: number, query: CanonicalQuery): Record<string, string> {
     const advanced: Record<string, string> = {};
     if (query.status?.length) advanced['state'] = query.status[0] ?? '';
+    if (query.condition?.trim() && query.condition.trim() !== keyword) {
+      advanced['indication'] = query.condition.trim();
+    }
 
     const form: Record<string, string> = {
       keywords: keyword,
@@ -504,7 +555,7 @@ export class ChinaDrugTrialsAdapter {
 
     const result: AdapterSearchResult = {
       records,
-      rowsReturned: totalRecords ?? records.length,
+      rowsReturned: records.length,
       // List-page rows are partial by design; full evidence requires detail/sync.
       recordsIncomplete: true,
       truncated: totalRecords !== undefined && totalRecords > records.length,
@@ -597,6 +648,8 @@ export class ChinaDrugTrialsAdapter {
       sourceRecordId: regNo,
       registryNumbers: /^CTR\d+/i.test(regNo) ? [{ registry: 'CTR', value: regNo, primary: true }] : [],
       sourceUrl: DETAIL_URL,
+      countries: ['China'],
+      isChina: true,
     };
 
     // The detail page is a POST target keyed by the site's internal id pair,
@@ -611,16 +664,69 @@ export class ChinaDrugTrialsAdapter {
         { fixHint: '请核查官网详情页 DOM 结构是否变更，勿将空结果视为无数据。' },
       );
     }
-    if (detail.fields['登记号']) record.registryNumbers = [{ registry: 'CTR', value: detail.fields['登记号'], primary: true }];
-    if (detail.fields['试验专业题目']) {
-      record.title = detail.fields['试验专业题目'];
-      record.publicTitle = detail.fields['试验通俗题目'] ?? record.publicTitle;
-      record.conditionOrDisease = [detail.fields['适应症'] ?? ''].filter(Boolean);
-      const drug = detail.fields['药物名称'];
-      if (drug) record.interventions = [drug];
-      const state = detail.fields['试验状态'];
-      if (state) record.recruitmentStatus = state;
+
+    const pickSectionField = (sectionHint: string, label: string): string | undefined => {
+      for (const [secName, bucket] of Object.entries(detail.sections)) {
+        if (!secName.includes(sectionHint)) continue;
+        for (const [k, v] of Object.entries(bucket)) {
+          if (k === label || k.endsWith(`/${label}`)) return v;
+        }
+      }
+      return detail.fields[label];
+    };
+
+    const regField = detail.fields['登记号'];
+    if (regField) record.registryNumbers = [{ registry: 'CTR', value: regField, primary: true }];
+
+    const title = pickSectionField('题目', '试验专业题目') ?? detail.fields['试验专业题目'];
+    const publicTitle = pickSectionField('题目', '试验通俗题目') ?? detail.fields['试验通俗题目'];
+    if (title) record.title = title;
+    else if (publicTitle) record.title = publicTitle;
+    if (publicTitle && publicTitle !== record.title) record.publicTitle = publicTitle;
+
+    const indication = pickSectionField('题目', '适应症') ?? detail.fields['适应症'];
+    if (indication) record.conditionOrDisease = [indication];
+    const drug = pickSectionField('题目', '药物名称') ?? detail.fields['药物名称'];
+    if (drug) record.interventions = [drug];
+    const state =
+      pickSectionField('试验状态信息', '1、试验状态') ??
+      pickSectionField('基本', '试验状态') ??
+      detail.fields['试验状态'];
+    if (state) record.recruitmentStatus = state;
+
+    const firstPub = pickSectionField('基本', '首次公示信息日期') ?? detail.fields['首次公示信息日期'];
+    if (firstPub) record.dates = { registered: firstPub };
+
+    const protocolNo = pickSectionField('题目', '试验方案编号') ?? detail.fields['试验方案编号'];
+    if (protocolNo) record.protocolNumbers = [protocolNo];
+
+    const phase = pickSectionField('试验设计', '试验分期') ?? detail.fields['试验分期'];
+    if (phase) record.phase = [cleanCdePhase(phase)];
+
+    const rawSponsor = pickSectionField('申请人', '申请人名称') ?? detail.fields['申请人名称'];
+    const sponsor =
+      rawSponsor && !/^\d+$/.test(rawSponsor)
+        ? rawSponsor
+        : pickSectionField('基本', '申请人名称');
+    if (sponsor && !/^\d+$/.test(sponsor)) record.sponsorOrInstitution = [sponsor];
+
+    const healthy = pickSectionField('受试者', '健康受试者') ?? detail.fields['健康受试者'] ?? detail.fields['是否包含健康受试者'];
+    if (healthy) {
+      if (/^有|^是|yes|true/i.test(healthy)) record.acceptsHealthyVolunteers = true;
+      else if (/^无|^否|no|false/i.test(healthy)) record.acceptsHealthyVolunteers = false;
     }
+
+    const inclusion = pickSectionField('受试者', '入选标准') ?? detail.fields['入选标准'];
+    if (inclusion) record.inclusionCriteria = inclusion;
+    const exclusion = pickSectionField('受试者', '排除标准') ?? detail.fields['排除标准'];
+    if (exclusion) record.exclusionCriteria = exclusion;
+
+    const siteName =
+      pickSectionField('研究者', '单位名称') ??
+      pickSectionField('参加机构', '机构名称') ??
+      detail.fields['单位名称'] ??
+      detail.fields['机构名称'];
+    if (siteName) record.sites = [{ name: siteName, country: 'China' }];
 
     return {
       record,
@@ -646,26 +752,49 @@ export class ChinaDrugTrialsAdapter {
    * meaningful rather than a silent placeholder.
    */
   private async fetchDetailHtml(regNo: string, ctx: AdapterContext): Promise<string> {
-    const cached = this.getCachedRowId(regNo);
-    const row = cached ?? (await this.findListRow(regNo, ctx));
-    if (!row?.id) {
-      throw new AdapterError(
-        'NO_RESULTS',
-        'CHINADRUGTRIALS_RECORD_NOT_FOUND',
-        `未能在 ChinaDrugTrials 列表中找到登记号 ${regNo}，无法构造详情请求。`,
-        {
-          fixHint:
-            '请确认登记号正确；若站点会话已失效或限流，请先运行 doctor 检查来源状态。',
-        },
-      );
+    const maxAttempts = 2;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const cached = attempt === 0 ? this.getCachedRowId(regNo) : undefined;
+      const row = cached ?? (await this.findListRow(regNo, ctx));
+      if (!row?.id) {
+        throw new AdapterError(
+          'NO_RESULTS',
+          'CHINADRUGTRIALS_RECORD_NOT_FOUND',
+          `未能在 ChinaDrugTrials 列表中找到登记号 ${regNo}，无法构造详情请求。`,
+          {
+            fixHint:
+              '请确认登记号正确；若站点会话已失效或限流，请先运行 doctor 检查来源状态。',
+          },
+        );
+      }
+      try {
+        const html = await serialize(() =>
+          this.post(
+            DETAIL_URL,
+            { ...this.buildForm('', 1, {} as CanonicalQuery), id: row.id ?? '', ckm_index: row.ckmIndex ?? '' },
+            ctx,
+          ),
+        );
+        if (/searchDetailPartTit|searchDetailTable/i.test(html)) return html;
+        // Cached id/ckm_index may have gone stale; evict and retry once via fresh list lookup.
+        this.idCache.delete(regNo.trim().toUpperCase());
+        if (attempt + 1 < maxAttempts) continue;
+        return html;
+      } catch (error) {
+        lastError = error;
+        const isTransient =
+          error instanceof AdapterError &&
+          (error.reasonCode === 'CHINADRUGTRIALS_HTTP_ERROR' || error.reasonCode === 'CHINADRUGTRIALS_UPSTREAM_ERROR') &&
+          /HTTP (?:404|5\d\d)/.test(error.message);
+        if (isTransient && attempt + 1 < maxAttempts && !ctx.signal.aborted) {
+          this.idCache.delete(regNo.trim().toUpperCase());
+          continue;
+        }
+        throw error;
+      }
     }
-    return serialize(() =>
-      this.post(
-        DETAIL_URL,
-        { ...this.buildForm('', 1, {} as CanonicalQuery), id: row.id ?? '', ckm_index: row.ckmIndex ?? '' },
-        ctx,
-      ),
-    );
+    throw lastError;
   }
 
   /** Finds a list-page row by registration number, scanning at most 5 pages. */
@@ -689,6 +818,8 @@ export class ChinaDrugTrialsAdapter {
       sourceRecordId: regNo,
       registryNumbers: [{ registry: 'CTR', value: regNo, primary: true }],
       sourceUrl: DETAIL_URL,
+      countries: ['China'],
+      isChina: true,
       rawFields: { jsonPath },
     };
 
@@ -706,10 +837,27 @@ export class ChinaDrugTrialsAdapter {
     if (indication) record.conditionOrDisease = [indication];
     const drug = pick(topic, '药物名称');
     if (drug) record.interventions = [drug];
+    const protocolNo = pick(topic, '试验方案编号');
+    if (protocolNo) record.protocolNumbers = [protocolNo];
     const status = pick(basic, '试验状态');
     if (status) record.recruitmentStatus = status;
     const firstPublished = pick(basic, '首次公示信息日期');
     if (firstPublished) record.dates = { registered: firstPublished };
+    const applicant = sections?.['二、申请人信息'];
+    const sponsor = pick(applicant, '申请人名称');
+    if (sponsor) record.sponsorOrInstitution = [sponsor];
+    const info = sections?.['三、临床试验信息'];
+    const phase = pick(info, '试验分期');
+    if (phase) record.phase = [phase];
+    const healthy = pick(info, '健康受试者') ?? pick(info, '是否包含健康受试者');
+    if (healthy) {
+      if (/^有|^是|yes|true/i.test(healthy)) record.acceptsHealthyVolunteers = true;
+      else if (/^无|^否|no|false/i.test(healthy)) record.acceptsHealthyVolunteers = false;
+    }
+    const inclusion = pick(info, '入选标准');
+    if (inclusion) record.inclusionCriteria = inclusion;
+    const exclusion = pick(info, '排除标准');
+    if (exclusion) record.exclusionCriteria = exclusion;
 
     const hash = payload?.['content_hash'];
     if (typeof hash === 'string') record.contentHash = hash;

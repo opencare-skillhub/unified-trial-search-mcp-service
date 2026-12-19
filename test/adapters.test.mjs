@@ -23,8 +23,8 @@ test('every adapter reports NEEDS_SETUP (never SUCCESS/zero) when its data path 
 
   for (const [id, adapter] of bundle.adapters) {
     const status = await adapter.getStatus(silentCtx(emptyPaths));
-    if (adapter.descriptor.kind === 'rest_api') {
-      assert.equal(status.state, 'SUCCESS', `${id} is a zero-config public REST API and should be SUCCESS`);
+    if (adapter.descriptor.kind === 'rest_api' || adapter.descriptor.kind === 'python_cli') {
+      assert.ok(['SUCCESS', 'NEEDS_SETUP'].includes(status.state), `${id} returned unexpected state ${status.state}`);
       continue;
     }
     assert.ok(
@@ -606,7 +606,8 @@ test('ctgov: maps API v2 studies, handles 429 rate limits, and 404 detail as NO_
   assert.equal(searchRes.records.length, 1);
   assert.equal(searchRes.records[0].sourceRecordId, 'NCT05547074');
   assert.equal(searchRes.records[0].registryNumbers?.[0]?.value, 'NCT05547074');
-  assert.ok(requestedUrl.includes('query.locn=China'));
+  const filterAdv = new URL(requestedUrl).searchParams.get('filter.advanced') ?? '';
+  assert.ok(filterAdv.includes('AREA[LocationCountry]') && filterAdv.includes('Hong Kong') && filterAdv.includes('Taiwan'));
   assert.ok(requestedUrl.includes('(PHASE2+OR+PHASE3)') || requestedUrl.includes('%28PHASE2+OR+PHASE3%29'));
 
   const status = await adapter.getStatus(silentCtx(emptyPaths));

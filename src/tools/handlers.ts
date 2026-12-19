@@ -148,6 +148,10 @@ export async function searchTrials(args: Record<string, unknown>, deps: ToolDeps
       country: asString(args['country'], 'country'),
       startDateFrom: asString(args['startDateFrom'], 'startDateFrom'),
       startDateTo: asString(args['startDateTo'], 'startDateTo'),
+      updatedFrom: asString(args['updatedFrom'], 'updatedFrom'),
+      updatedTo: asString(args['updatedTo'], 'updatedTo'),
+      pageCursor: asString(args['pageCursor'], 'pageCursor'),
+      distance: asString(args['distance'], 'distance'),
       limit: asPositiveInt(args['limit'], 'limit', 20, 200),
       offset: Math.max(0, (typeof args['offset'] === 'number' ? args['offset'] : Number(args['offset'] ?? 0)) || 0),
       ...(sourceIds ? { sourceIds } : {}),
@@ -156,6 +160,12 @@ export async function searchTrials(args: Record<string, unknown>, deps: ToolDeps
     if (Array.isArray(args['status'])) query.status = args['status'].filter((s): s is string => typeof s === 'string');
     if (Array.isArray(args['phase'])) query.phase = args['phase'].filter((p): p is string => typeof p === 'string');
     if (typeof args['isChina'] === 'boolean') query.isChina = args['isChina'];
+    if (typeof args['basketRecall'] === 'boolean') query.basketRecall = args['basketRecall'];
+    if (typeof args['remote'] === 'boolean') query.remote = args['remote'];
+    if (typeof args['lat'] === 'number' && Number.isFinite(args['lat'])) query.lat = args['lat'];
+    if (typeof args['lon'] === 'number' && Number.isFinite(args['lon'])) query.lon = args['lon'];
+    const fieldSet = asString(args['fieldSet'], 'fieldSet');
+    if (fieldSet === 'list' || fieldSet === 'screening' || fieldSet === 'full') query.fieldSet = fieldSet;
 
     if (!query.keyword && !query.condition && !query.terms && !query.keywords?.length) {
       throw new AdapterError('FAILED', 'QUERY_REQUIRED', 'search_trials 至少需要 keyword、condition、terms 或 keywords 之一。');

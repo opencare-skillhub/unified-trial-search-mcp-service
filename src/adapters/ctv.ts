@@ -23,6 +23,7 @@
 
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { createRequire } from 'node:module';
 import {
   AdapterError,
   type AdapterContext,
@@ -42,8 +43,9 @@ import {
 } from '../core/types.js';
 import { getDescriptor } from '../core/registry.js';
 import { checkPathReadable } from '../core/config.js';
-import { callUpstreamMcp } from '../core/mcp-transport.js';
+import { callPersistentUpstreamMcp, callUpstreamMcp } from '../core/mcp-transport.js';
 import { readPackageEntry, resolveUpstreamEntry } from '../core/mcp-client.js';
+import { hasGreaterChinaLocation } from '../core/normalizer.js';
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -109,22 +111,78 @@ export class CtvAdapter {
     return entry;
   }
 
+  private async checkNativeSqliteAbi(root: string): Promise<AdapterError | undefined> {
+    const pkgEntry = path.join(root, 'node_modules', 'better-sqlite3', 'lib', 'index.js');
+    try {
+      await fs.access(pkgEntry);
+    } catch {
+      return undefined; // Upstream does not use better-sqlite3 or uses another layout.
+    }
+    try {
+      const req = createRequire(import.meta.url);
+      const Database = req(pkgEntry) as new (file: string) => { close(): void };
+      const mem = new Database(':memory:');
+      mem.close();
+      return undefined;
+    } catch (error) {
+      const msg = (error as Error)?.message ?? String(error);
+      if (/NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|different Node\.js version/i.test(msg)) {
+        return new AdapterError(
+          'NEEDS_SETUP',
+          'UPSTREAM_NATIVE_ABI_MISMATCH',
+          `CTV 上游原生模块 better-sqlite3 ABI 与当前 Node.js（${process.version}）不兼容：${msg}`,
+          { fixHint: `请切换到编译 CTV 时使用的 Node.js 版本（如 Node 22），或在 ${root} 运行 npm rebuild better-sqlite3。` },
+        );
+      }
+      return undefined;
+    }
+  }
+
+  private async invokeMcp(options: Parameters<typeof callUpstreamMcp>[0], root?: string) {
+    try {
+      if (process.env['UNIFIED_TRIAL_CTV_PERSISTENT'] === '0') {
+        return await callUpstreamMcp(options);
+      }
+      return await callPersistentUpstreamMcp(options);
+    } catch (error) {
+      if (root && error instanceof AdapterError && error.reasonCode === 'UPSTREAM_UNKNOWN_ERROR') {
+        const abiErr = await this.checkNativeSqliteAbi(root);
+        if (abiErr) throw abiErr;
+      }
+      throw error;
+    }
+  }
+
   async search(query: CanonicalQuery, ctx: AdapterContext): Promise<AdapterSearchResult> {
     const entry = await this.requireEntry(ctx);
     const limit = Math.max(1, Math.min(query.limit ?? 20, this.descriptor.maxResults));
     const offset = Math.max(0, query.offset ?? 0);
 
     const toolArgs: Record<string, unknown> = { limit, offset };
-    const keyword = query.keyword?.trim() || query.terms?.trim();
-    if (keyword) toolArgs['keyword'] = keyword;
-    else if (query.keywords?.length) toolArgs['keyword'] = query.keywords.join(' ');
-    if (query.condition?.trim()) toolArgs['condition'] = query.condition.trim();
+    const warnings: string[] = [];
+    const rawKeyword = query.keyword?.trim() || query.terms?.trim() || (query.keywords?.length ? query.keywords.join(' ') : '');
+    const rawCondition = query.condition?.trim() || '';
+
+    // Prevent CJK keyword + English condition intersection from collapsing hits to 0:
+    // Veeva CTV indexes English study metadata and intersects `keyword` with `condition`.
+    const keywordHasCjk = /[\u4e00-\u9fff]/.test(rawKeyword);
+    const conditionIsLatinOnly = Boolean(rawCondition) && !/[\u4e00-\u9fff]/.test(rawCondition);
+    if (rawKeyword && keywordHasCjk && conditionIsLatinOnly) {
+      warnings.push(
+        `CTV 本地索引为英文元数据，已仅按英文 condition="${rawCondition}" 检索（未与中文 keyword="${rawKeyword}" 相交，避免错误压成 0 命中）。`,
+      );
+    } else if (rawKeyword) {
+      toolArgs['keyword'] = rawKeyword;
+    }
+
+    if (rawCondition) toolArgs['condition'] = rawCondition;
     if (query.status?.length) toolArgs['status'] = query.status;
     if (query.phase?.length) toolArgs['phase'] = query.phase;
     if (query.country?.trim()) toolArgs['country'] = query.country.trim();
     if (query.isChina === true) toolArgs['is_china'] = true;
     if (query.startDateFrom) toolArgs['start_date_from'] = query.startDateFrom;
     if (query.startDateTo) toolArgs['start_date_to'] = query.startDateTo;
+    if (query.updatedFrom) toolArgs['updated_since'] = query.updatedFrom;
 
     if (Object.keys(toolArgs).length === 2) {
       throw new AdapterError('FAILED', 'CTV_QUERY_REQUIRED', 'CTV 需要至少一个检索条件。', {
@@ -132,17 +190,20 @@ export class CtvAdapter {
       });
     }
 
-    const outcome = await callUpstreamMcp({
-      command: process.execPath,
-      args: [entry],
-      cwd: path.dirname(entry),
-      toolName: 'search_studies',
-      toolArgs,
-      timeoutMs: ctx.timeoutMs,
-      signal: ctx.signal,
-      logger: ctx.logger,
-      sourceId: this.descriptor.id,
-    });
+    const outcome = await this.invokeMcp(
+      {
+        command: process.execPath,
+        args: [entry],
+        cwd: path.dirname(entry),
+        toolName: 'search_studies',
+        toolArgs,
+        timeoutMs: ctx.timeoutMs,
+        signal: ctx.signal,
+        logger: ctx.logger,
+        sourceId: this.descriptor.id,
+      },
+      ctx.paths.ctvMcpServer,
+    );
 
     const payload = outcome.payload as Record<string, unknown> | undefined;
     if (!payload || typeof payload !== 'object') {
@@ -165,7 +226,6 @@ export class CtvAdapter {
     const indexedStudies = asNumber(coverage?.['indexed_studies']) ?? 0;
 
     const records: RawSourceRecord[] = [];
-    const warnings: string[] = [];
     for (const hit of hits) {
       if (!hit || typeof hit !== 'object') continue;
       try {
@@ -182,18 +242,21 @@ export class CtvAdapter {
     }
 
     const totalMatched = asNumber(payload['total_matched']);
-    const returned = asNumber(payload['returned']) ?? records.length;
 
     const result: AdapterSearchResult = {
       records,
-      rowsReturned: totalMatched ?? returned,
+      rowsReturned: records.length,
       recordsIncomplete: indexedStudies === 0,
       truncated: totalMatched !== undefined && totalMatched > records.length,
       warnings,
     };
     if (totalMatched !== undefined) result.upstreamReportedTotal = totalMatched;
     result.retrievedAt = new Date().toISOString();
-    if (coverage) result.coverage = coverage as Record<string, unknown>;
+    result.coverage = {
+      ...(coverage ?? {}),
+      persistentReused: Boolean(outcome.reused),
+      upstreamElapsedMs: outcome.elapsedMs,
+    };
 
     return result;
   }
@@ -235,6 +298,9 @@ export class CtvAdapter {
 
     const countries = asStringArray(hit['countries']);
     if (countries) record.countries = countries;
+    if (hit['isChina'] === true || hasGreaterChinaLocation(countries)) {
+      record.isChina = true;
+    }
 
     const start = asString(hit['startDate']);
     const updated = asString(hit['lastUpdatePostDate']);
@@ -260,19 +326,22 @@ export class CtvAdapter {
   async getDetail(id: string, ctx: AdapterContext): Promise<AdapterDetailResult> {
     const studyId = id.includes(':') ? id.slice(id.indexOf(':') + 1) : id;
     const entry = await this.requireEntry(ctx);
-    const outcome = await callUpstreamMcp({
-      command: process.execPath,
-      args: [entry],
-      cwd: path.dirname(entry),
-      toolName: 'get_study_detail',
-      // include_contacts stays false: the upstream redacts investigator PII by
-      // default and this service never widens that.
-      toolArgs: { study_id: studyId, refresh: false, include_contacts: false },
-      timeoutMs: ctx.timeoutMs,
-      signal: ctx.signal,
-      logger: ctx.logger,
-      sourceId: this.descriptor.id,
-    });
+    const outcome = await this.invokeMcp(
+      {
+        command: process.execPath,
+        args: [entry],
+        cwd: path.dirname(entry),
+        toolName: 'get_study_detail',
+        // include_contacts stays false: the upstream redacts investigator PII by
+        // default and this service never widens that.
+        toolArgs: { study_id: studyId, refresh: false, include_contacts: false },
+        timeoutMs: ctx.timeoutMs,
+        signal: ctx.signal,
+        logger: ctx.logger,
+        sourceId: this.descriptor.id,
+      },
+      ctx.paths.ctvMcpServer,
+    );
 
     const payload = outcome.payload as Record<string, unknown> | undefined;
     if (!payload || typeof payload !== 'object') {
@@ -545,13 +614,25 @@ export class CtvAdapter {
       };
     }
 
+    const abiErr = await this.checkNativeSqliteAbi(root);
+    if (abiErr) {
+      return {
+        ...base,
+        state: abiErr.state,
+        reasonCode: abiErr.reasonCode,
+        explanation: abiErr.message,
+        ...(abiErr.fixHint ? { fixHint: abiErr.fixHint } : {}),
+        diagnostics: { entry, nodeVersion: process.version, ...(dbInfo ? { database: dbInfo } : {}) },
+      };
+    }
+
     return {
       ...base,
       available: true,
       state: 'SUCCESS',
       reasonCode: 'OK',
       explanation: 'CTV 上游入口可用；检索基于本地子集索引，零命中只代表本地索引未命中。',
-      diagnostics: { entry, ...(dbInfo ? { database: dbInfo } : {}) },
+      diagnostics: { entry, nodeVersion: process.version, ...(dbInfo ? { database: dbInfo } : {}) },
     };
   }
 }

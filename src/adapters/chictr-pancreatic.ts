@@ -42,6 +42,9 @@ interface TrialRow {
   updated_at: string | null;
   content_sha256: string | null;
   html_sha256: string | null;
+  fields_json?: string | null;
+  inclusion_criteria?: string | null;
+  exclusion_criteria?: string | null;
   raw_html?: string | null;
   raw_text?: string | null;
 }
@@ -162,8 +165,16 @@ export class ChictrPancreaticAdapter {
         .prepare(`SELECT COUNT(*) AS c FROM trials ${whereSql}`)
         .get(...params) as { c: number } | undefined;
 
+      const availableCols = new Set(
+        (db.prepare('PRAGMA table_info(trials)').all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      const extraCols = ['fields_json', 'inclusion_criteria', 'exclusion_criteria']
+        .filter((c) => availableCols.has(c))
+        .map((c) => `, ${c}`)
+        .join('');
+
       const rows = db
-        .prepare(`SELECT ${SELECT_COLUMNS} FROM trials ${whereSql} ORDER BY project_id DESC LIMIT ? OFFSET ?`)
+        .prepare(`SELECT ${SELECT_COLUMNS}${extraCols} FROM trials ${whereSql} ORDER BY project_id DESC LIMIT ? OFFSET ?`)
         .all(...params, limit, offset) as unknown as TrialRow[];
 
       const meta = readCorpusMeta(db);
@@ -398,6 +409,16 @@ export function extractTerms(query: CanonicalQuery): string[] {
   return terms;
 }
 
+function normalizeIsoDate(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  const m = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/.exec(trimmed);
+  if (m) {
+    return `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`;
+  }
+  return trimmed || undefined;
+}
+
 function toRecord(row: TrialRow): RawSourceRecord {
   const registryNumbers = [];
   if (row.registration_number && row.registration_number.trim()) {
@@ -406,6 +427,8 @@ function toRecord(row: TrialRow): RawSourceRecord {
   const record: RawSourceRecord = {
     sourceRecordId: String(row.project_id),
     registryNumbers,
+    countries: ['China'],
+    isChina: true,
     rawFields: {},
   };
   if (row.title) record.title = row.title;
@@ -416,9 +439,28 @@ function toRecord(row: TrialRow): RawSourceRecord {
   if (sponsors.length) record.sponsorOrInstitution = sponsors;
   if (row.detail_url) record.sourceUrl = row.detail_url;
   if (row.content_sha256) record.contentHash = row.content_sha256;
+  if (row.inclusion_criteria?.trim()) record.inclusionCriteria = row.inclusion_criteria.trim();
+  if (row.exclusion_criteria?.trim()) record.exclusionCriteria = row.exclusion_criteria.trim();
+
+  let parsedFields: Record<string, unknown> | undefined;
+  if (row.fields_json) {
+    try {
+      const obj = JSON.parse(row.fields_json);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsedFields = obj as Record<string, unknown>;
+    } catch {
+      // Ignore malformed JSON.
+    }
+  }
+  const stage = typeof parsedFields?.['研究所处阶段'] === 'string' ? parsedFields['研究所处阶段'].trim() : undefined;
+  if (stage) record.phase = [stage];
+
   const dates: NonNullable<RawSourceRecord['dates']> = {};
-  if (row.registration_date) dates.registered = row.registration_date;
-  if (row.updated_at) dates.updated = row.updated_at;
+  const regDate = normalizeIsoDate(row.registration_date);
+  if (regDate) dates.registered = regDate;
+  const officialUpdated =
+    typeof parsedFields?.['最近更新日期'] === 'string' ? normalizeIsoDate(parsedFields['最近更新日期']) : undefined;
+  if (officialUpdated) dates.updated = officialUpdated;
+  else if (row.updated_at) dates.updated = row.updated_at;
   if (Object.keys(dates).length) record.dates = dates;
   return record;
 }
