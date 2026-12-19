@@ -332,7 +332,10 @@ export class XybArchiveAdapter {
 
     const result: AdapterSearchResult = {
       records,
-      upstreamReportedTotal: totalInScope,
+      // When the full scope was scanned (`!truncated`), report the exact match
+      // count rather than the raw package size so 0-match queries do not read
+      // as `NO_RESULTS (0/139)`.
+      upstreamReportedTotal: truncated ? totalInScope : records.length,
       rowsReturned: records.length,
       recordsIncomplete: incomplete,
       truncated,
@@ -782,8 +785,9 @@ export function toRecord(
   const dates: NonNullable<RawSourceRecord['dates']> = {};
   const firstPublic = firstNonEmpty(basic['首次公示信息日期'], details['首次公示信息日期']);
   if (firstPublic) dates.registered = firstPublic;
-  const scrapeTime = typeof parsed['scrape_time'] === 'string' ? parsed['scrape_time'] : pkg.summary.scrape_time;
-  if (scrapeTime) dates.updated = scrapeTime;
+  // Capture/scrape timestamp must never be mapped to `dates.updated` (source
+  // last-update date). It is preserved in `provenance.scrapedAt` / `dataCutoff`
+  // and `evidenceRefs[].capturedAt`.
   if (Object.keys(dates).length) record.dates = dates;
 
   const hash = typeof parsed['content_hash'] === 'string' ? parsed['content_hash'] : undefined;

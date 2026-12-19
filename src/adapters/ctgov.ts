@@ -104,6 +104,100 @@ function escapeEssieQuoted(value: string): string {
   return value.replace(/"/g, '').trim();
 }
 
+const BASKET_SYNONYM_GROUPS: Array<{ test: RegExp; terms: string[]; patterns: RegExp[] }> = [
+  {
+    test: /^(?:pancrea(?:tic|s)(?:\s+(?:cancer|duct(?:al)?(?:\s+adenocarcinoma)?|adenocarcinoma|carcinoma|neoplasm|tumor|tumour))?|PDAC|pNET|PanNET)$/i,
+    terms: [
+      'PDAC',
+      'pancreatic ductal',
+      'pancreatic duct adenocarcinoma',
+      'pancreatic cancer',
+      'pancreatic adenocarcinoma',
+      'pancreatic carcinoma',
+      'pancreatic neuroendocrine',
+      'pancreatic acinar',
+      'pancreas cancer',
+      'pNET',
+      'PanNET',
+    ],
+    patterns: [
+      /(?<![a-z])PDACs?(?![a-z])/i,
+      /(?<![a-z])(?:pNETs?|PanNETs?)(?![a-z])/i,
+      /pancrea(?:tic|s)[ -]+(?:\w+[ -]+){0,2}(?:adeno)?carcinoma/i,
+      /pancrea(?:tic|s)[ -]+(?:\w+[ -]+){0,2}(?:cancer|neoplasm|tumo[u]?r|malignanc(?:y|ies))/i,
+      /(?:duct(?:al)?[ -]+adenocarcinoma|adenocarcinoma|carcinoma|cancer|neoplasm)\s+of\s+(?:the\s+)?pancreas/i,
+    ],
+  },
+];
+
+function expandBasketAnchor(anchor: string): {
+  condExpr: string;
+  termExpr: string;
+  areaTerms: string[];
+  matchPatterns: RegExp[];
+} {
+  const trimmed = anchor.trim();
+  const group = BASKET_SYNONYM_GROUPS.find((g) => g.test.test(trimmed));
+  if (group) {
+    const quotedTerms = group.terms.map((t) => (/\s/.test(t) ? `"${escapeEssieQuoted(t)}"` : escapeEssieQuoted(t)));
+    const expr = quotedTerms.join(' OR ');
+    return {
+      condExpr: expr,
+      termExpr: expr,
+      areaTerms: quotedTerms,
+      matchPatterns: group.patterns,
+    };
+  }
+  const parts = trimmed
+    .split(/\s+OR\s+/i)
+    .map((p) => p.replace(/^\(|\)$/g, '').trim())
+    .filter(Boolean);
+  const terms = (parts.length ? parts : [trimmed]).map((p) => {
+    const clean = escapeEssieQuoted(p);
+    return /\s/.test(clean) ? `"${clean}"` : clean;
+  });
+  const patterns = (parts.length ? parts : [trimmed]).map(
+    (p) => new RegExp(escapeEssieQuoted(p).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+  );
+  return {
+    condExpr: trimmed,
+    termExpr: trimmed,
+    areaTerms: terms,
+    matchPatterns: patterns,
+  };
+}
+
+interface BasketCursor {
+  v: 1;
+  c: string | null;
+  t: string | null;
+  a: string | null;
+}
+
+function decodeBasketCursor(raw: string | undefined): BasketCursor | undefined {
+  if (!raw) return undefined;
+  if (!raw.startsWith('b1:')) return undefined;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw.slice(3), 'base64url').toString('utf8')) as Partial<BasketCursor>;
+    if (parsed && parsed.v === 1) {
+      return {
+        v: 1,
+        c: typeof parsed.c === 'string' ? parsed.c : null,
+        t: typeof parsed.t === 'string' ? parsed.t : null,
+        a: typeof parsed.a === 'string' ? parsed.a : null,
+      };
+    }
+  } catch {
+    // Ignore invalid cursor and restart from page 1.
+  }
+  return undefined;
+}
+
+function encodeBasketCursor(cursor: BasketCursor): string | undefined {
+  if (!cursor.c && !cursor.t && !cursor.a) return undefined;
+  return 'b1:' + Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+}
+
 function validateDateRange(fromRaw: string | undefined, toRaw: string | undefined, label: string): { from?: string; to?: string } {
   const from = fromRaw?.trim();
   const to = toRaw?.trim();
@@ -517,25 +611,39 @@ export class CtgovAdapter {
       throw new AdapterError('FAILED', 'CTGOV_QUERY_REQUIRED', '篮子召回模式需要 condition 或 keyword。');
     }
 
-    const effectiveQuery: CanonicalQuery = {
+    const requestedFieldSet = query.fieldSet ?? 'screening';
+    // Path 1 & 2 honor caller's fieldSet; Path 3 ALWAYS requests at least `screening`
+    // so eligibility/armGroup/briefSummary are present for exclusion-only filtering.
+    const path12Query: CanonicalQuery = { ...query, fieldSet: requestedFieldSet };
+    const areaQuery: CanonicalQuery = {
       ...query,
-      fieldSet: query.fieldSet ?? 'screening',
+      fieldSet: requestedFieldSet === 'full' ? 'full' : 'screening',
     };
-    const quoted = escapeEssieQuoted(anchor);
-    const areaExpr = `(AREA[EligibilityCriteria]"${quoted}" OR AREA[ArmGroupDescription]"${quoted}" OR AREA[BriefSummary]"${quoted}")`;
 
-    const condParams = this.buildBaseParams(effectiveQuery, targetLimit, { overrideCond: anchor, overrideTerm: '' });
-    const termParams = this.buildBaseParams(effectiveQuery, targetLimit, { overrideCond: '', overrideTerm: anchor });
-    const areaParams = this.buildBaseParams(effectiveQuery, targetLimit, {
+    const expanded = expandBasketAnchor(anchor);
+    const orTerms = expanded.areaTerms.join(' OR ');
+    const areaExpr = `(AREA[EligibilityCriteria](${orTerms}) OR AREA[ArmGroupDescription](${orTerms}) OR AREA[BriefSummary](${orTerms}))`;
+
+    const condParams = this.buildBaseParams(path12Query, targetLimit, { overrideCond: expanded.condExpr, overrideTerm: '' });
+    const termParams = this.buildBaseParams(path12Query, targetLimit, { overrideCond: '', overrideTerm: expanded.termExpr });
+    const areaParams = this.buildBaseParams(areaQuery, targetLimit, {
       overrideCond: '',
       overrideTerm: '',
       extraAdvanced: areaExpr,
     });
 
+    const inCursor = decodeBasketCursor(query.pageCursor);
+    const emptyPage: {
+      records: RawSourceRecord[];
+      totalCount?: number;
+      nextCursor?: string;
+      pagesFetched: number;
+      warnings: string[];
+    } = { records: [], pagesFetched: 0, warnings: [] };
     const [condRes, termRes, areaRes] = await Promise.all([
-      this.fetchPaginated(condParams, targetLimit, undefined, ctx),
-      this.fetchPaginated(termParams, targetLimit, undefined, ctx),
-      this.fetchPaginated(areaParams, targetLimit, undefined, ctx),
+      inCursor && inCursor.c === null ? Promise.resolve(emptyPage) : this.fetchPaginated(condParams, targetLimit, inCursor?.c ?? undefined, ctx),
+      inCursor && inCursor.t === null ? Promise.resolve(emptyPage) : this.fetchPaginated(termParams, targetLimit, inCursor?.t ?? undefined, ctx),
+      inCursor && inCursor.a === null ? Promise.resolve(emptyPage) : this.fetchPaginated(areaParams, targetLimit, inCursor?.a ?? undefined, ctx),
     ]);
 
     const warnings = [...initialWarnings, ...condRes.warnings, ...termRes.warnings, ...areaRes.warnings];
@@ -544,15 +652,16 @@ export class CtgovAdapter {
       if (!seen.has(r.sourceRecordId)) seen.set(r.sourceRecordId, r);
     }
 
-    const anchorRe = new RegExp(anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     let filteredExclusionOnly = 0;
     for (const r of areaRes.records) {
       if (seen.has(r.sourceRecordId)) continue;
       // Guard against studies where the term only appears in Exclusion Criteria.
       const positiveArmOrSummary =
-        (r.armGroupDescriptions ?? []).some((d) => anchorRe.test(d)) ||
-        Boolean(r.briefSummary && anchorRe.test(r.briefSummary));
-      const positiveElig = r.eligibilityCriteria ? hasPositiveEligibilityMatch(r.eligibilityCriteria, [anchorRe]) : true;
+        (r.armGroupDescriptions ?? []).some((d) => expanded.matchPatterns.some((re) => re.test(d))) ||
+        Boolean(r.briefSummary && expanded.matchPatterns.some((re) => re.test(r.briefSummary!)));
+      const positiveElig = r.eligibilityCriteria
+        ? hasPositiveEligibilityMatch(r.eligibilityCriteria, expanded.matchPatterns)
+        : false;
       if (positiveArmOrSummary || positiveElig) {
         seen.set(r.sourceRecordId, r);
       } else {
@@ -564,19 +673,34 @@ export class CtgovAdapter {
       warnings.push(`三路篮子召回已过滤 ${filteredExclusionOnly} 条仅在排除/否定语境中提及检索词的记录。`);
     }
 
-    const merged = Array.from(seen.values()).slice(0, targetLimit);
-    const anyMore = Boolean(condRes.nextCursor || termRes.nextCursor || areaRes.nextCursor) || seen.size > merged.length;
+    const allMerged = Array.from(seen.values());
+    const nextCursor = encodeBasketCursor({
+      v: 1,
+      c: condRes.nextCursor ?? null,
+      t: termRes.nextCursor ?? null,
+      a: areaRes.nextCursor ?? null,
+    });
+    const pathMaxTotal = Math.max(
+      condRes.totalCount ?? 0,
+      termRes.totalCount ?? 0,
+      areaRes.totalCount ?? 0,
+      allMerged.length,
+    );
+    const anyMore = Boolean(nextCursor);
     return {
-      records: merged,
-      rowsReturned: merged.length,
-      upstreamReportedTotal: seen.size,
+      records: allMerged,
+      rowsReturned: allMerged.length,
+      // Lower bound across the 3 paths (never falsely under-reports below the largest single path).
+      upstreamReportedTotal: pathMaxTotal,
       recordsIncomplete: anyMore,
       truncated: anyMore,
+      ...(nextCursor ? { nextCursor } : {}),
       warnings,
       retrievedAt: new Date().toISOString(),
       coverage: {
         apiVersion: 'v2',
-        fieldSet: effectiveQuery.fieldSet,
+        fieldSet: requestedFieldSet,
+        areaFieldSet: areaQuery.fieldSet,
         basketRecall: true,
         basketRecallPaths: {
           condCount: condRes.records.length,
@@ -586,9 +710,12 @@ export class CtgovAdapter {
           areaCount: areaRes.records.length,
           areaTotal: areaRes.totalCount ?? null,
           filteredExclusionOnly,
-          unionCount: seen.size,
+          unionCount: allMerged.length,
+          lowerBoundTotal: pathMaxTotal,
         },
-        returned: merged.length,
+        returned: allMerged.length,
+        hasNextPage: anyMore,
+        ...(nextCursor ? { nextCursor } : {}),
       },
     };
   }

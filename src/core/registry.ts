@@ -206,7 +206,7 @@ export const SOURCE_REGISTRY: readonly SourceDescriptor[] = [
     label: 'WHO ICTRP',
     kind: 'mcp',
     enabledByDefault: true,
-    queryTimeoutMs: 60_000,
+    queryTimeoutMs: 12_000,
     maxResults: MAX_RESULTS_DEFAULT,
     argShape: baseArgShape,
     freshness: 'cached_network',

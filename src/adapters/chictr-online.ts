@@ -22,6 +22,7 @@
 
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { createRequire } from 'node:module';
 import {
   AdapterError,
   type AdapterContext,
@@ -103,6 +104,39 @@ export class ChictrOnlineAdapter {
    * as an explicit non-query instead of an empty result. Best-effort: a failure
    * here must not mask the real search outcome.
    */
+  /**
+   * Lightweight Playwright Chromium binary check (does not launch a browser).
+   * Returns a `NEEDS_SETUP` error only when `playwright` is installed in the
+   * upstream directory and resolves to an executable path that does not exist.
+   */
+  private async checkBrowserBinary(root: string): Promise<AdapterError | undefined> {
+    const pwEntry = path.join(root, 'node_modules', 'playwright', 'index.js');
+    try {
+      await fs.access(pwEntry);
+    } catch {
+      return undefined;
+    }
+    try {
+      const req = createRequire(import.meta.url);
+      const pw = req(pwEntry) as { chromium?: { executablePath?: () => string } };
+      const exe = pw.chromium?.executablePath?.();
+      if (!exe) return undefined;
+      try {
+        await fs.access(exe);
+        return undefined;
+      } catch {
+        return new AdapterError(
+          'NEEDS_SETUP',
+          'UPSTREAM_BROWSER_MISSING',
+          `ChiCTR 上游缺少 Playwright Chromium 浏览器运行时（未找到 ${exe}）。`,
+          { fixHint: `在 ${root} 目录运行 npx playwright install chromium，或设置 PLAYWRIGHT_BROWSERS_PATH。` },
+        );
+      }
+    } catch {
+      return undefined;
+    }
+  }
+
   private async accessState(entry: string, ctx: AdapterContext): Promise<string | undefined> {
     try {
       const outcome = await callUpstreamMcp({
@@ -477,6 +511,19 @@ export class ChictrOnlineAdapter {
         reasonCode: 'CHICTR_UPSTREAM_NOT_BUILT',
         explanation: `未找到已构建的 ChiCTR MCP 入口（${path.join(root, 'dist/index.js')}）。`,
         fixHint: '在该目录运行 npm install && npm run build。',
+      };
+    }
+
+    const browserError = await this.checkBrowserBinary(root);
+    if (browserError) {
+      return {
+        ...base,
+        available: false,
+        state: browserError.state,
+        reasonCode: browserError.reasonCode,
+        explanation: browserError.message,
+        fixHint: browserError.fixHint,
+        diagnostics: { entry, browserReady: false },
       };
     }
 
