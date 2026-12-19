@@ -28,6 +28,7 @@ import { getDescriptor } from '../core/registry.js';
 import { checkPathReadable } from '../core/config.js';
 import { isSafeRecordSegment } from '../core/normalizer.js';
 import { extractTerms } from './chictr-pancreatic.js';
+import { cleanCdePhase, extractCdeDetailStatus } from './chinadrugtrials.js';
 import { assessCutoff, formatCutoff } from '../core/cutoff.js';
 
 /** summary.json shape, only the fields this service depends on. */
@@ -369,8 +370,15 @@ export class XybArchiveAdapter {
       const candidate = path.join(pkg.dir, 'json', `${regNo}.json`);
       try {
         const parsed = JSON.parse(await fs.readFile(candidate, 'utf8')) as Record<string, unknown>;
+        let htmlStatus: string | undefined;
+        try {
+          const rawHtml = await fs.readFile(path.join(pkg.dir, 'raw', `${regNo}_detail.html`), 'utf8');
+          htmlStatus = extractCdeDetailStatus(rawHtml);
+        } catch {
+          // Raw HTML is optional; fall back cleanly to JSON fields.
+        }
         return {
-          record: toRecord(parsed, regNo, pkg),
+          record: toRecord(parsed, regNo, pkg, htmlStatus),
           rawFields: {
             details: parsed['details'],
             sections: parsed['sections'],
@@ -685,13 +693,21 @@ async function readSummaryRecords(
   return mapped.filter((entry) => entry.regNo.length > 0);
 }
 
-export function toRecord(parsed: Record<string, unknown>, regNo: string, pkg: PackageInfo): RawSourceRecord {
+export function toRecord(
+  parsed: Record<string, unknown>,
+  regNo: string,
+  pkg: PackageInfo,
+  htmlStatus?: string,
+): RawSourceRecord {
   const details = (parsed['details'] ?? {}) as Record<string, unknown>;
   const sections = (parsed['sections'] ?? {}) as Record<string, Record<string, string>>;
   const listInfo = (parsed['list_info'] ?? {}) as Record<string, unknown>;
 
   const basic = sections['基本信息'] ?? {};
   const background = sections['一、题目和背景信息'] ?? {};
+  const design = sections['2、试验设计'] ?? sections['三、临床试验信息'] ?? {};
+  const subjects = sections['3、受试者信息'] ?? sections['三、临床试验信息'] ?? {};
+  const piSection = sections['1、主要研究者信息'] ?? {};
 
   // Nested sections are authoritative over flattened detail keys (SPEC 6.2).
   const title =
@@ -715,16 +731,45 @@ export function toRecord(parsed: Record<string, unknown>, regNo: string, pkg: Pa
   const record: RawSourceRecord = {
     sourceRecordId: regNo,
     registryNumbers,
+    countries: ['China'],
+    isChina: true,
     rawFields: {},
   };
   if (title) record.title = clean(title);
   if (publicTitle) record.publicTitle = clean(publicTitle);
   if (indication) record.conditionOrDisease = splitMultiValue(clean(indication));
   if (drugName) record.interventions = splitMultiValue(clean(drugName));
-  const status = firstNonEmpty(basic['试验状态'], details['试验状态'], listInfo['state']);
+
+  const listState = typeof listInfo['state'] === 'string' && listInfo['state'].trim() ? clean(listInfo['state']) : undefined;
+  const basicState = firstNonEmpty(basic['试验状态'], details['试验状态']);
+  const status = htmlStatus ?? (listState && listState !== '进行中' ? listState : undefined) ?? basicState ?? listState;
   if (status) record.recruitmentStatus = clean(status);
-  const sponsor = firstNonEmpty(sections['二、申请人信息']?.['申请人名称'], details['申请人名称']);
-  if (sponsor && sponsor !== '12') record.sponsorOrInstitution = [clean(sponsor)];
+
+  const secSponsor = firstNonEmpty(sections['二、申请人信息']?.['申请人名称']);
+  const basicSponsor = firstNonEmpty(basic['申请人名称'], details['申请人名称']);
+  const sponsor = secSponsor && !/^\d+$/.test(secSponsor.trim()) ? secSponsor : basicSponsor;
+  if (sponsor && !/^\d+$/.test(sponsor.trim())) record.sponsorOrInstitution = [clean(sponsor)];
+
+  const protocolNo = firstNonEmpty(background['试验方案编号'], details['试验方案编号']);
+  if (protocolNo) record.protocolNumbers = [clean(protocolNo)];
+
+  const phase = firstNonEmpty(design['试验分期'], details['试验分期']);
+  if (phase) record.phase = [cleanCdePhase(phase)];
+
+  const healthy = firstNonEmpty(subjects['健康受试者'], subjects['是否包含健康受试者'], details['健康受试者']);
+  if (healthy) {
+    if (/^有|^是|yes|true/i.test(healthy.trim())) record.acceptsHealthyVolunteers = true;
+    else if (/^无|^否|no|false/i.test(healthy.trim())) record.acceptsHealthyVolunteers = false;
+  }
+
+  const inclusion = firstNonEmpty(subjects['入选标准'], details['入选标准']);
+  if (inclusion) record.inclusionCriteria = clean(inclusion);
+  const exclusion = firstNonEmpty(subjects['排除标准'], details['排除标准']);
+  if (exclusion) record.exclusionCriteria = clean(exclusion);
+
+  const siteName = firstNonEmpty(piSection['单位名称'], details['单位名称']);
+  if (siteName) record.sites = [{ name: clean(siteName), country: 'China' }];
+
   const type = firstNonEmpty(background['药物类型'], details['药物类型']);
   if (type) record.studyType = clean(type);
 

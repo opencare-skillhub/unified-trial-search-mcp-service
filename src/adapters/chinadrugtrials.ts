@@ -160,6 +160,29 @@ export function prescreenDomesticCandidate(input: {
  *
  * As with the archive JSON, the nested section form is authoritative.
  */
+/**
+ * Extracts the detailed recruitment status sitting as bare text between
+ * `<div class="sDPTit2">1、试验状态</div>` and the following `<div`/`<table`
+ * (e.g. `进行中（招募中）`, `进行中（尚未招募）`, `进行中（招募完成）`).
+ * The headline `基本信息.试验状态` only shows coarse `进行中`, so this sub-block
+ * is the authoritative recruitment status on CDE detail pages.
+ */
+export function extractCdeDetailStatus(html: string): string | undefined {
+  const match =
+    /<div[^>]*class=["'][^"']*sDPTit2[^"']*["'][^>]*>\s*1[、.]\s*试验状态\s*<\/div>([\s\S]*?)<(?:div|table)\b/i.exec(html);
+  if (!match) return undefined;
+  const cleaned = stripTags(match[1] ?? '').replace(/\s*([（(])\s*/g, '$1').replace(/\s*([）)])\s*/g, '$1').trim();
+  return cleaned || undefined;
+}
+
+/** Cleans CDE phase values like `其它 其他说明:IB/II期` into normalized display form. */
+export function cleanCdePhase(raw: string): string {
+  const compact = raw.replace(/\s+/g, ' ').trim();
+  const extra = /其他说明[:：]\s*(.+)$/.exec(compact);
+  if (extra && extra[1]?.trim()) return extra[1].trim();
+  return compact;
+}
+
 function parseDetailPage(html: string): {
   fields: Record<string, string>;
   sections: Record<string, Record<string, string>>;
@@ -203,6 +226,13 @@ function parseDetailPage(html: string): {
     const value = stripTags(match[4] ?? '').trim();
     if (!label || !value || value === '企业选择不公示') continue;
     put(label, value);
+  }
+
+  const detailedStatus = extractCdeDetailStatus(html);
+  if (detailedStatus) {
+    const statusSec = sections['六、试验状态信息'] ?? (sections['六、试验状态信息'] = {});
+    statusSec['1、试验状态'] = detailedStatus;
+    fields['试验状态'] = detailedStatus;
   }
 
   return { fields, sections };
@@ -658,7 +688,10 @@ export class ChinaDrugTrialsAdapter {
     if (indication) record.conditionOrDisease = [indication];
     const drug = pickSectionField('题目', '药物名称') ?? detail.fields['药物名称'];
     if (drug) record.interventions = [drug];
-    const state = pickSectionField('基本', '试验状态') ?? detail.fields['试验状态'];
+    const state =
+      pickSectionField('试验状态信息', '1、试验状态') ??
+      pickSectionField('基本', '试验状态') ??
+      detail.fields['试验状态'];
     if (state) record.recruitmentStatus = state;
 
     const firstPub = pickSectionField('基本', '首次公示信息日期') ?? detail.fields['首次公示信息日期'];
@@ -668,10 +701,14 @@ export class ChinaDrugTrialsAdapter {
     if (protocolNo) record.protocolNumbers = [protocolNo];
 
     const phase = pickSectionField('试验设计', '试验分期') ?? detail.fields['试验分期'];
-    if (phase) record.phase = [phase];
+    if (phase) record.phase = [cleanCdePhase(phase)];
 
-    const sponsor = pickSectionField('申请人', '申请人名称') ?? detail.fields['申请人名称'];
-    if (sponsor) record.sponsorOrInstitution = [sponsor];
+    const rawSponsor = pickSectionField('申请人', '申请人名称') ?? detail.fields['申请人名称'];
+    const sponsor =
+      rawSponsor && !/^\d+$/.test(rawSponsor)
+        ? rawSponsor
+        : pickSectionField('基本', '申请人名称');
+    if (sponsor && !/^\d+$/.test(sponsor)) record.sponsorOrInstitution = [sponsor];
 
     const healthy = pickSectionField('受试者', '健康受试者') ?? detail.fields['健康受试者'] ?? detail.fields['是否包含健康受试者'];
     if (healthy) {

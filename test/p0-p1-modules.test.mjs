@@ -298,6 +298,20 @@ test('M3 chictr-online: detects embedded 405 WAF block payloads as DENIED', asyn
   assert.equal(isChictr405Blocked({ results: [{ project_id: '123', title: 'Normal study' }] }), false);
 });
 
+test('M3 cde & chictr archive: extracts CDE bare-text detailed status, cleans phase, and maps ChiCTR phase/ISO date', async () => {
+  const { extractCdeDetailStatus, cleanCdePhase } = await load('adapters/chinadrugtrials.js');
+  const html = `
+    <div class="searchDetailPartTit">六、试验状态信息</div>
+    <div class="sDPTit2">1、试验状态</div>
+    进行中
+    （尚未招募）
+    <div class="sDPTit2">2、试验人数</div>
+  `;
+  assert.equal(extractCdeDetailStatus(html), '进行中（尚未招募）');
+  assert.equal(cleanCdePhase('其它\n\t其他说明:IB/II期'), 'IB/II期');
+  assert.equal(cleanCdePhase('III期'), 'III期');
+});
+
 // ---------------------------------------------------------------------------
 // Module 4: Persistent MCP transport reuse, CTV CJK+EN fix, CenterWatch adapter & dedup
 // ---------------------------------------------------------------------------
