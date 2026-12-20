@@ -23,7 +23,6 @@
 
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
 import {
   AdapterError,
   type AdapterContext,
@@ -43,7 +42,8 @@ import {
 } from '../core/types.js';
 import { getDescriptor } from '../core/registry.js';
 import { checkPathReadable } from '../core/config.js';
-import { callPersistentUpstreamMcp, callUpstreamMcp } from '../core/mcp-transport.js';
+import { callUpstreamMcp } from '../core/mcp-transport.js';
+import { CtvRuntime } from './ctv-runtime.js';
 import { readPackageEntry, resolveUpstreamEntry } from '../core/mcp-client.js';
 import { hasGreaterChinaLocation } from '../core/normalizer.js';
 
@@ -111,47 +111,7 @@ export class CtvAdapter {
     return entry;
   }
 
-  private async checkNativeSqliteAbi(root: string): Promise<AdapterError | undefined> {
-    const pkgEntry = path.join(root, 'node_modules', 'better-sqlite3', 'lib', 'index.js');
-    try {
-      await fs.access(pkgEntry);
-    } catch {
-      return undefined; // Upstream does not use better-sqlite3 or uses another layout.
-    }
-    try {
-      const req = createRequire(import.meta.url);
-      const Database = req(pkgEntry) as new (file: string) => { close(): void };
-      const mem = new Database(':memory:');
-      mem.close();
-      return undefined;
-    } catch (error) {
-      const msg = (error as Error)?.message ?? String(error);
-      if (/NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|different Node\.js version/i.test(msg)) {
-        return new AdapterError(
-          'NEEDS_SETUP',
-          'UPSTREAM_NATIVE_ABI_MISMATCH',
-          `CTV 上游原生模块 better-sqlite3 ABI 与当前 Node.js（${process.version}）不兼容：${msg}`,
-          { fixHint: `请切换到编译 CTV 时使用的 Node.js 版本（如 Node 22），或在 ${root} 运行 npm rebuild better-sqlite3。` },
-        );
-      }
-      return undefined;
-    }
-  }
-
-  private async invokeMcp(options: Parameters<typeof callUpstreamMcp>[0], root?: string) {
-    try {
-      if (process.env['UNIFIED_TRIAL_CTV_PERSISTENT'] === '0') {
-        return await callUpstreamMcp(options);
-      }
-      return await callPersistentUpstreamMcp(options);
-    } catch (error) {
-      if (root && error instanceof AdapterError && error.reasonCode === 'UPSTREAM_UNKNOWN_ERROR') {
-        const abiErr = await this.checkNativeSqliteAbi(root);
-        if (abiErr) throw abiErr;
-      }
-      throw error;
-    }
-  }
+  private readonly runtime = new CtvRuntime();
 
   async search(query: CanonicalQuery, ctx: AdapterContext): Promise<AdapterSearchResult> {
     const entry = await this.requireEntry(ctx);
@@ -190,7 +150,7 @@ export class CtvAdapter {
       });
     }
 
-    const outcome = await this.invokeMcp(
+    const outcome = await this.runtime.invoke(
       {
         command: process.execPath,
         args: [entry],
@@ -326,7 +286,7 @@ export class CtvAdapter {
   async getDetail(id: string, ctx: AdapterContext): Promise<AdapterDetailResult> {
     const studyId = id.includes(':') ? id.slice(id.indexOf(':') + 1) : id;
     const entry = await this.requireEntry(ctx);
-    const outcome = await this.invokeMcp(
+    const outcome = await this.runtime.invoke(
       {
         command: process.execPath,
         args: [entry],
@@ -614,7 +574,7 @@ export class CtvAdapter {
       };
     }
 
-    const abiErr = await this.checkNativeSqliteAbi(root);
+    const abiErr = await this.runtime.checkNativeSqliteAbi(root);
     if (abiErr) {
       return {
         ...base,
