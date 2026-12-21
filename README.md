@@ -7,7 +7,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.13-brightgreen)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio-8A2BE2)](https://modelcontextprotocol.io/)
-[![Tests](https://img.shields.io/badge/tests-89%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-90%20passing-success)](#testing)
 [![Sources](https://img.shields.io/badge/sources-9%20channels-orange)](#the-nine-channels)
 [![Tools](https://img.shields.io/badge/MCP%20tools-7-blueviolet)](#the-seven-mcp-tools)
 
@@ -31,6 +31,12 @@
 ![Terminal output of unified-trial-mcp doctor showing six sources ready and exit code 0](docs/assets/doctor.png)
 
 ---
+
+## P2/P3 架构：同步状态与保守归并
+
+维护任务与前台查询分离。成功的维护批次写入 `work/sync-state/`，按来源和作用域保存 `schemaVersion`、覆盖窗口、游标、基线完整度、内容事件哈希和最近 200 个事件。相同批次重放不会重复生成事件，失败批次不推进基线。字段集升级时使用新的 `schemaVersion` 触发回补。
+
+跨库归并保持保守策略。`src/core/entity-resolution.ts` 只生成待审核候选，接受登记号或规范化方案号证据，不因为标题相似自动合并。候选支持 `pending`、`confirmed`、`rejected` 和 `withdrawn` 状态，原始来源记录始终保留。CTV 的 Veeva 进程位于独立运行时模块，查询复用进程，维护使用一次性进程。
 
 ## Why this exists
 

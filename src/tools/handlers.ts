@@ -25,6 +25,7 @@ import {
 } from '../core/types.js';
 import { Orchestrator } from '../core/orchestrator.js';
 import { getDescriptor, isSourceId, SOURCE_IDS } from '../core/registry.js';
+import { SyncStateStore } from '../core/sync-state.js';
 import type { AdapterBundle } from '../adapters/index.js';
 
 export interface ToolText {
@@ -302,6 +303,14 @@ async function runMaintenance(
   const { ctx, done } = contextFor(deps, sourceId, 120_000);
   try {
     const result = await adapter.maintain(request, ctx);
+    if (!dryRun && result.state === 'SUCCESS') {
+      const scope = typeof args['scope'] === 'string' ? args['scope'] : 'default';
+      const state = await new SyncStateStore(`${ctx.paths.workDir}/sync-state`).commit({
+        sourceId, scope, schemaVersion: '1', baselineComplete: result.failed === 0,
+        records: [{ id: `${result.startedAt}:${result.changed}`, contentHash: JSON.stringify(result.details ?? {}) }],
+      });
+      result.details = { ...(result.details ?? {}), syncState: { eventCreated: state.eventCreated, eventHash: state.eventHash, baselineComplete: state.state.baselineComplete } };
+    }
     return ok({ ...result, dryRun, note: dryRun ? '本次为演练，未产生任何写入或在线抓取。' : '维护已执行。' });
   } finally {
     done();
