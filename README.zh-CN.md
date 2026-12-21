@@ -308,7 +308,19 @@ ictrp:NCT07066098 ┘
 并有测试逐一扫描每个工具的属性名，确保不含 `url`/`path`/`timeout`/`cookie`/`token`/`secret`/
 `credential`/`command`/`tool` 等禁止字段。
 
-## 安装
+## 部署模式（先看这里）
+
+本项目的产品形态是 **stdio MCP 服务**。它不是独立的 HTTP API，也没有内置 Web 控制台。MCP 客户端启动本地进程，通过标准输入输出调用七个工具。
+
+| 模式 | 当前状态 | 适用场景 | 说明 |
+|---|---|---|---|
+| npm 包 + MCP 客户端 | **推荐，已支持** | 日常使用、桌面 Agent | npm 负责分发，客户端启动 `unified-trial-mcp serve` |
+| 本地源码 + MCP 客户端 | **已支持** | 开发、调试、修改适配器 | `npm install && npm run build` 后启动 `dist/src/cli/main.js serve` |
+| 容器部署 | **暂未提供** | 服务器或团队共享 | 仓库没有 Dockerfile、Compose 或 HTTP/SSE 入口，不能宣称开箱支持 |
+
+npm 包和源码部署是同一个 MCP 服务的两种安装方式，不是两套不同架构。当前推荐先用 npm 包。
+
+### 安装
 
 需要 **Node ≥ 22.13**。离线语料路径不需要 Python。
 
@@ -338,12 +350,14 @@ npm run build
 
 ### 注册到 MCP 客户端
 
+下面示例对应 npm 全局安装。源码部署时，把 `command` 改为 `node`，并把 `args` 改为源码目录下的 `dist/src/cli/main.js` 和 `serve`。
+
 ```json
 {
   "mcpServers": {
     "unified-trial-mcp": {
-      "command": "node",
-      "args": ["/绝对路径/unified-trial-search-mcp-service/dist/src/cli/main.js", "serve"],
+      "command": "unified-trial-mcp",
+      "args": ["serve"],
       "env": { "UNIFIED_TRIAL_CONFIG_DIR": "/绝对路径/.unified-trial-mcp" }
     }
   }

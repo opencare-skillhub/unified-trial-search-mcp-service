@@ -325,6 +325,18 @@ a custom timeout, a filesystem path, a cookie, or a secret. Callers cannot redir
 an arbitrary endpoint — enforced by schema and covered by tests that scan every tool's properties for
 forbidden names (`url`/`path`/`timeout`/`cookie`/`token`/`secret`/`credential`/`command`/`tool`).
 
+## Deployment modes (read this first)
+
+This project is a **stdio MCP service**. It is not a standalone HTTP API and has no built-in web console. An MCP client starts the local process and calls its seven tools over stdin/stdout.
+
+| Mode | Status | Best for | Notes |
+|---|---|---|---|
+| npm package + MCP client | **Recommended and supported** | Daily use and desktop agents | npm distributes the package, while the client starts `unified-trial-mcp serve` |
+| Local source + MCP client | **Supported** | Development and adapter changes | Run `npm install && npm run build`, then start `dist/src/cli/main.js serve` |
+| Container deployment | **Not provided yet** | Servers or team sharing | The repository has no Dockerfile, Compose file, or HTTP/SSE entrypoint, so it is not an out-of-the-box deployment mode |
+
+The npm and source options install the same MCP service. They are not two different architectures. npm is the recommended path.
+
 ## Install
 
 Requires **Node ≥ 22.13**. No Python required for the offline-corpus path.
@@ -357,12 +369,14 @@ running `node dist/...` locally never reveals.
 
 ### Register with your MCP client
 
+This example assumes a global npm install. For a source deployment, set `command` to `node` and set `args` to the source checkout's `dist/src/cli/main.js` and `serve`.
+
 ```json
 {
   "mcpServers": {
     "unified-trial-mcp": {
-      "command": "node",
-      "args": ["/absolute/path/unified-trial-search-mcp-service/dist/src/cli/main.js", "serve"],
+      "command": "unified-trial-mcp",
+      "args": ["serve"],
       "env": { "UNIFIED_TRIAL_CONFIG_DIR": "/absolute/path/.unified-trial-mcp" }
     }
   }
