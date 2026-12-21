@@ -39,6 +39,7 @@ export interface PathConfig {
   evidenceRoots?: string[];
   configDir?: string;
   workDir?: string;
+  trialDatabase?: string;
 }
 
 export interface LoadedConfig {
@@ -211,6 +212,7 @@ export async function loadConfig(overrides: PathConfig = {}, deps: ConfigDeps = 
     configDir,
     workDir,
     evidenceRoots,
+    trialDatabase: path.resolve(resolve('trialDatabase', 'trialDatabase') ?? path.join(workDir, 'trials.db')),
   };
 
   const ictrpBundle = resolve('ictrpBundle', 'ictrpBundle');

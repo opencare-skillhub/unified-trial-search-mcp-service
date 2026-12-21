@@ -18,6 +18,7 @@
  */
 
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { promises as fs, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -36,6 +37,8 @@ import { createLogger } from '../core/logger.js';
 import { SOURCE_IDS } from '../core/registry.js';
 import type { ResolvedPaths, SourceConclusion, SourceId } from '../core/types.js';
 import { serveStdio } from '../tools/server.js';
+import { serveHttpApi } from '../api/server.js';
+import { initTrialDatabase } from '../storage/sqlite.js';
 import type { ToolDeps } from '../tools/handlers.js';
 import { runBootstrap, type BootstrapOutcome } from './bootstrap.js';
 import {
@@ -127,6 +130,7 @@ function buildConfigOverrides(flags: Map<string, string | boolean>): PathConfig 
     ['centerwatch-cli-dir', 'centerwatchCliDir'],
     ['config-dir', 'configDir'],
     ['work-dir', 'workDir'],
+    ['trial-database', 'trialDatabase'],
   ];
   for (const [flag, key] of map) {
     const value = flagString(flags, flag);
@@ -462,6 +466,34 @@ async function commandConfigure(flags: Map<string, string | boolean>): Promise<n
   return 0;
 }
 
+async function commandDbInit(flags: Map<string, string | boolean>): Promise<number> {
+  const loaded = await loadConfig(buildConfigOverrides(flags));
+  await initTrialDatabase(loaded.paths.trialDatabase!);
+  process.stdout.write(`SQLite 数据库已初始化：${loaded.paths.trialDatabase}\n`);
+  return 0;
+}
+
+async function commandApiKeyCreate(flags: Map<string, string | boolean>): Promise<number> {
+  const loaded = await loadConfig(buildConfigOverrides(flags));
+  const file = path.join(loaded.paths.workDir, 'api-keys.json');
+  await fs.mkdir(loaded.paths.workDir, { recursive: true, mode: 0o700 });
+  let keys: Array<Record<string, unknown>> = [];
+  try { keys = JSON.parse(await fs.readFile(file, 'utf8')) as Array<Record<string, unknown>>; } catch {}
+  const token = `ut_${crypto.randomBytes(24).toString('base64url')}`;
+  keys.push({ id: crypto.randomUUID(), name: flagString(flags, 'name') ?? 'default', hash: crypto.createHash('sha256').update(token).digest('hex'), createdAt: new Date().toISOString(), revoked: false });
+  await fs.writeFile(file, JSON.stringify(keys, null, 2), { mode: 0o600 });
+  process.stdout.write(`API Key（只显示一次）：${token}\n`);
+  return 0;
+}
+
+async function commandApiServe(flags: Map<string, string | boolean>): Promise<number> {
+  const loaded = await loadConfig(buildConfigOverrides(flags));
+  await initTrialDatabase(loaded.paths.trialDatabase!);
+  const port = Number(flagString(flags, 'port') ?? process.env.UNIFIED_TRIAL_API_PORT ?? 8787);
+  await serveHttpApi({ database: loaded.paths.trialDatabase!, port, apiKeyFile: path.join(loaded.paths.workDir, 'api-keys.json'), adminPassword: process.env.UNIFIED_TRIAL_ADMIN_PASSWORD });
+  return 0;
+}
+
 async function commandServe(flags: Map<string, string | boolean>): Promise<number> {
   const overrides = buildConfigOverrides(flags);
   const loaded = await loadConfig(overrides);
@@ -477,6 +509,9 @@ function usage(): void {
       '',
       '用法：',
       '  unified-trial-mcp serve                       启动 MCP stdio 服务（MCP Client 只需注册本命令）',
+      '  unified-trial-mcp db init [--trial-database <文件>] 初始化 SQLite 试验数据库',
+      '  unified-trial-mcp api serve [--port <端口>]     启动 REST API（默认 8787）',
+      '  unified-trial-mcp api-key create [--name <名称>] 创建 API Key（只显示一次）',
       '  unified-trial-mcp doctor [--sources a,b] [--json]',
       '                                                诊断各来源就绪状态；退出码 0/1/2',
       '  unified-trial-mcp bootstrap [--apply] [--sources a,b] [--with-ctv-index] [--json]',
@@ -516,6 +551,17 @@ export async function main(argv: string[]): Promise<number> {
   switch (command) {
     case 'serve':
       return commandServe(flags);
+    case 'db':
+      if (flags.get('init') === true || flags.get('init') === 'true') return commandDbInit(flags);
+      if (flags.get('subcommand') === 'init') return commandDbInit(flags);
+      if (argv[1] === 'init') return commandDbInit(flags);
+      process.stderr.write('用法：unified-trial-mcp db init\n'); return 2;
+    case 'api':
+      if (argv[1] === 'serve') return commandApiServe(flags);
+      process.stderr.write('用法：unified-trial-mcp api serve [--port <端口>]\n'); return 2;
+    case 'api-key':
+      if (argv[1] === 'create') return commandApiKeyCreate(flags);
+      process.stderr.write('用法：unified-trial-mcp api-key create [--name <名称>]\n'); return 2;
     case 'doctor':
       return commandDoctor(flags);
     case 'bootstrap':

@@ -46,8 +46,8 @@ flowchart TB
   D --> F
   F --> G["Cross-registry entity resolution"]
   G --> Q["Duplicate review queue"]
-  G --> DB[("Unified trial database (planned)")]
-  DB --> API["REST API (planned)"]
+  G --> DB[("Unified SQLite trial database (available)")]
+  DB --> API["REST API (available)"]
   DB --> MCP["Unified MCP (available)"]
   DB --> SK["Agent Skill (available)"]
   DB --> WEB["Static reports and monitoring dashboards (external)"]
@@ -366,7 +366,7 @@ This project is a **stdio MCP service**. It is not a standalone HTTP API and has
 
 The npm and source options install the same MCP service. They are not two different architectures. The npm latest is behind the repository, so use the source deployment for now.
 
-**Implementation status:** the stdio MCP server and the Agent Skills are available in this repository. A standalone REST API and a centralized unified trial database are architectural targets, not shipped components. Static reports and monitoring dashboards are external consumers.
+**Implementation status:** the stdio MCP server and the Agent Skills are available in this repository. The SQLite storage, REST API, admin dashboard, and stdio MCP are available. Supabase and Firebase storage adapters remain planned. Static reports and monitoring dashboards can use the API.
 
 ## Install
 
