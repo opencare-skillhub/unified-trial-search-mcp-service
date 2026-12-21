@@ -29,7 +29,14 @@ export class SqliteTrialRepository implements TrialRepository {
   close(): void { this.db.close(); }
   upsert(record: CanonicalTrialRecord): { changed: boolean; contentHash: string } {
     const payload = JSON.stringify(record);
-    const contentHash = record.provenance.contentHash ?? crypto.createHash('sha256').update(payload).digest('hex');
+    const stable = JSON.parse(payload) as CanonicalTrialRecord;
+    if (stable.provenance) {
+      delete stable.provenance.retrievedAt;
+      delete stable.provenance.indexedAt;
+      delete stable.provenance.scrapedAt;
+      delete stable.provenance.contentHash;
+    }
+    const contentHash = record.provenance.contentHash ?? crypto.createHash('sha256').update(JSON.stringify(stable)).digest('hex');
     const old = this.db.prepare('SELECT content_hash FROM trials WHERE record_id = ?').get(record.recordId) as {content_hash?: string}|undefined;
     const changed = old?.content_hash !== contentHash;
     if (changed) {

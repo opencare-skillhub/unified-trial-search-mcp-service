@@ -38,8 +38,8 @@ import { SOURCE_IDS } from '../core/registry.js';
 import type { ResolvedPaths, SourceConclusion, SourceId } from '../core/types.js';
 import { serveStdio } from '../tools/server.js';
 import { serveHttpApi } from '../api/server.js';
-import { initTrialDatabase } from '../storage/sqlite.js';
-import type { ToolDeps } from '../tools/handlers.js';
+import { initTrialDatabase, SqliteTrialRepository } from '../storage/sqlite.js';
+import { searchTrials, type ToolDeps } from '../tools/handlers.js';
 import { runBootstrap, type BootstrapOutcome } from './bootstrap.js';
 import {
   acquireCookieFromEntryPage,
@@ -153,12 +153,8 @@ function buildRuntime(loaded: LoadedConfig) {
     secrets: loaded.secrets,
     logger,
   });
-  const deps: ToolDeps = {
-    bundle,
-    orchestrator,
-    paths: loaded.paths,
-    secrets: loaded.secrets,
-  };
+  const repository = new SqliteTrialRepository(loaded.paths.trialDatabase!);
+  const deps: ToolDeps = { bundle, orchestrator, paths: loaded.paths, secrets: loaded.secrets, repository };
   return { bundle, orchestrator, deps, logger };
 }
 
@@ -466,6 +462,17 @@ async function commandConfigure(flags: Map<string, string | boolean>): Promise<n
   return 0;
 }
 
+async function commandSync(flags: Map<string, string | boolean>, action: string): Promise<number> {
+  const loaded = await loadConfig(buildConfigOverrides(flags));
+  const runtime = buildRuntime(loaded);
+  if (action === 'status') { process.stdout.write(`${JSON.stringify(runtime.deps.repository?.syncRuns(50) ?? [], null, 2)}\n`); return 0; }
+  const keyword = flagString(flags, 'keyword') ?? flagString(flags, 'condition');
+  if (!keyword) { process.stderr.write('sync run 需要 --keyword 或 --condition\n'); return 2; }
+  const outcome = await searchTrials({ keyword, ...(flagString(flags, 'sources') ? { sourceIds: flagString(flags, 'sources')!.split(',') } : {}), limit: Number(flagString(flags, 'limit') ?? 20) }, runtime.deps);
+  process.stdout.write(`${JSON.stringify(outcome.payload, null, 2)}\n`);
+  return outcome.error ? 1 : 0;
+}
+
 async function commandDbInit(flags: Map<string, string | boolean>): Promise<number> {
   const loaded = await loadConfig(buildConfigOverrides(flags));
   await initTrialDatabase(loaded.paths.trialDatabase!);
@@ -521,6 +528,8 @@ function usage(): void {
       '用法：',
       '  unified-trial-mcp serve                       启动 MCP stdio 服务（MCP Client 只需注册本命令）',
       '  unified-trial-mcp db init [--trial-database <文件>] 初始化 SQLite 试验数据库',
+      '  unified-trial-mcp sync run --keyword <关键词>      查询并写入 SQLite 版本库',
+      '  unified-trial-mcp sync status                         查看同步运行记录',
       '  unified-trial-mcp api serve [--port <端口>]     启动 REST API（默认 8787）',
       '  unified-trial-mcp api-key create [--name <名称>] 创建 API Key（只显示一次）',
       '  unified-trial-mcp api-key list                       列出 API Key（不显示秘密）',
@@ -564,6 +573,10 @@ export async function main(argv: string[]): Promise<number> {
   switch (command) {
     case 'serve':
       return commandServe(flags);
+    case 'sync':
+      if (argv[1] === 'run') return commandSync(flags, 'run');
+      if (argv[1] === 'status') return commandSync(flags, 'status');
+      process.stderr.write('用法：unified-trial-mcp sync run --keyword <关键词>\n'); return 2;
     case 'db':
       if (flags.get('init') === true || flags.get('init') === 'true') return commandDbInit(flags);
       if (flags.get('subcommand') === 'init') return commandDbInit(flags);

@@ -27,6 +27,7 @@ import { Orchestrator } from '../core/orchestrator.js';
 import { getDescriptor, isSourceId, SOURCE_IDS } from '../core/registry.js';
 import { SyncStateStore } from '../core/sync-state.js';
 import type { AdapterBundle } from '../adapters/index.js';
+import type { SqliteTrialRepository } from '../storage/sqlite.js';
 
 export interface ToolText {
   [key: string]: unknown;
@@ -52,6 +53,7 @@ export interface ToolDeps {
   orchestrator: Orchestrator;
   paths: ResolvedPaths;
   secrets: SecretAccessor;
+  repository?: SqliteTrialRepository;
 }
 
 function asString(value: unknown, field: string): string | undefined {
@@ -173,7 +175,13 @@ export async function searchTrials(args: Record<string, unknown>, deps: ToolDeps
     }
 
     const outcome = await deps.orchestrator.search(query);
-    return ok(outcome as unknown as ToolText);
+    let persisted = 0;
+    let changed = 0;
+    if (deps.repository) {
+      for (const record of outcome.records) { const result = deps.repository.upsert(record); persisted += 1; if (result.changed) changed += 1; }
+      deps.repository.recordSyncRun({ sourceId: query.sourceIds?.length === 1 ? query.sourceIds[0] : undefined, scope: query.condition ?? query.keyword ?? 'query', status: outcome.completeness.isComplete ? 'SUCCESS' : 'PARTIAL', recordsSeen: outcome.records.length, recordsChanged: changed, startedAt: outcome.startedAt });
+    }
+    return ok({ ...(outcome as unknown as ToolText), persistence: deps.repository ? { persisted, changed } : { enabled: false } });
   } catch (error) {
     if (error instanceof AdapterError) return fail(error.reasonCode, error.message, error.fixHint);
     return fail('INTERNAL_ERROR', (error as Error).message);
