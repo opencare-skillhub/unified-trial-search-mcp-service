@@ -473,6 +473,17 @@ async function commandDbInit(flags: Map<string, string | boolean>): Promise<numb
   return 0;
 }
 
+async function commandApiKeyManage(action: string, flags: Map<string, string | boolean>): Promise<number> {
+  const loaded = await loadConfig(buildConfigOverrides(flags));
+  const file = path.join(loaded.paths.workDir, 'api-keys.json');
+  let keys: Array<Record<string, unknown>> = [];
+  try { keys = JSON.parse(await fs.readFile(file, 'utf8')) as Array<Record<string, unknown>>; } catch {}
+  if (action === 'list') { process.stdout.write(`${JSON.stringify(keys.map(({ hash, ...key }) => key), null, 2)}\n`); return 0; }
+  const id = flagString(flags, 'id'); if (!id) { process.stderr.write('缺少 --id\n'); return 2; }
+  const key = keys.find(item => item.id === id); if (!key) { process.stderr.write('未找到 API Key\n'); return 2; }
+  key.revoked = true; await fs.writeFile(file, JSON.stringify(keys, null, 2), { mode: 0o600 }); process.stdout.write(`已撤销 API Key：${id}\n`); return 0;
+}
+
 async function commandApiKeyCreate(flags: Map<string, string | boolean>): Promise<number> {
   const loaded = await loadConfig(buildConfigOverrides(flags));
   const file = path.join(loaded.paths.workDir, 'api-keys.json');
@@ -512,6 +523,8 @@ function usage(): void {
       '  unified-trial-mcp db init [--trial-database <文件>] 初始化 SQLite 试验数据库',
       '  unified-trial-mcp api serve [--port <端口>]     启动 REST API（默认 8787）',
       '  unified-trial-mcp api-key create [--name <名称>] 创建 API Key（只显示一次）',
+      '  unified-trial-mcp api-key list                       列出 API Key（不显示秘密）',
+      '  unified-trial-mcp api-key revoke --id <ID>          撤销 API Key',
       '  unified-trial-mcp doctor [--sources a,b] [--json]',
       '                                                诊断各来源就绪状态；退出码 0/1/2',
       '  unified-trial-mcp bootstrap [--apply] [--sources a,b] [--with-ctv-index] [--json]',
@@ -561,6 +574,7 @@ export async function main(argv: string[]): Promise<number> {
       process.stderr.write('用法：unified-trial-mcp api serve [--port <端口>]\n'); return 2;
     case 'api-key':
       if (argv[1] === 'create') return commandApiKeyCreate(flags);
+      if (argv[1] === 'list' || argv[1] === 'revoke') return commandApiKeyManage(argv[1], flags);
       process.stderr.write('用法：unified-trial-mcp api-key create [--name <名称>]\n'); return 2;
     case 'doctor':
       return commandDoctor(flags);
