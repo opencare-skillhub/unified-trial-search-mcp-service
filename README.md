@@ -26,6 +26,8 @@
 
 ![Architecture: one sealed MCP tool surface over six channels, orchestrated with a closed source registry and a per-source terminal state](docs/assets/architecture.svg)
 
+![Unified Trial Search architecture overview](docs/assets/unified-architecture-overview.png)
+
 `doctor` tells you the truth about every channel — and never prints a cookie:
 
 ![Terminal output of unified-trial-mcp doctor showing six sources ready and exit code 0](docs/assets/doctor.png)
