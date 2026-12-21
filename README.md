@@ -46,11 +46,13 @@ flowchart TB
   D --> F
   F --> G["Cross-registry entity resolution"]
   G --> Q["Duplicate review queue"]
-  G --> DB[("Unified trial database")]
-  DB --> API["REST API"]
-  DB --> MCP["Unified MCP"]
-  DB --> SK["Agent Skill"]
-  DB --> WEB["Static reports and monitoring dashboards"]
+  G --> DB[("Unified trial database (planned)")]
+  DB --> API["REST API (planned)"]
+  DB --> MCP["Unified MCP (available)"]
+  DB --> SK["Agent Skill (available)"]
+  DB --> WEB["Static reports and monitoring dashboards (external)"]
+  classDef planned stroke-dasharray: 5 5,stroke:#888,color:#666;
+  class DB,API planned;
 ```
 
 `doctor` tells you the truth about every channel — and never prints a cookie:
@@ -363,6 +365,8 @@ This project is a **stdio MCP service**. It is not a standalone HTTP API and has
 | Container deployment | **Not provided yet** | Servers or team sharing | The repository has no Dockerfile, Compose file, or HTTP/SSE entrypoint, so it is not an out-of-the-box deployment mode |
 
 The npm and source options install the same MCP service. They are not two different architectures. The npm latest is behind the repository, so use the source deployment for now.
+
+**Implementation status:** the stdio MCP server and the Agent Skills are available in this repository. A standalone REST API and a centralized unified trial database are architectural targets, not shipped components. Static reports and monitoring dashboards are external consumers.
 
 ## Install
 

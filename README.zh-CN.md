@@ -44,11 +44,13 @@ flowchart TB
   D --> F
   F --> G["跨库实体归并"]
   G --> Q["疑似重复复核队列"]
-  G --> DB[("统一试验数据库")]
-  DB --> API["REST API"]
-  DB --> MCP["Unified MCP"]
-  DB --> SK["Agent Skill"]
-  DB --> WEB["静态报告与监测看板"]
+  G --> DB[("统一试验数据库（规划中）")]
+  DB --> API["REST API（规划中）"]
+  DB --> MCP["Unified MCP（已实现）"]
+  DB --> SK["Agent Skill（已实现）"]
+  DB --> WEB["静态报告与监测看板（外部使用方）"]
+  classDef planned stroke-dasharray: 5 5,stroke:#888,color:#666;
+  class DB,API planned;
 ```
 
 `doctor` 如实报告每个通道的状态 —— 且从不打印 Cookie：
@@ -344,6 +346,8 @@ ictrp:NCT07066098 ┘
 | 容器部署 | **暂未提供** | 服务器或团队共享 | 仓库没有 Dockerfile、Compose 或 HTTP/SSE 入口，不能宣称开箱支持 |
 
 npm 包和源码部署是同一个 MCP 服务的两种安装方式，不是两套不同架构。当前 npm 的 latest 版本落后于仓库，推荐使用源码部署。
+
+**实现状态：** 本仓库已经提供 stdio MCP 服务和 Agent Skill。独立 REST API 与统一试验数据库仍属于架构目标，当前没有作为可部署组件交付。静态报告和监测看板属于外部使用方。
 
 ### 安装
 
