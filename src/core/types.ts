@@ -429,6 +429,8 @@ export class AdapterError extends Error {
 export interface ResolvedPaths {
   configDir: string;
   workDir: string;
+  /** SQLite trial database used by optional API/storage mode. */
+  trialDatabase?: string;
   ictrpBundle?: string;
   ctvDatabase?: string;
   /** Directory of the ctv-mcp-server checkout that owns ctvDatabase. */

@@ -44,8 +44,8 @@ flowchart TB
   D --> F
   F --> G["跨库实体归并"]
   G --> Q["疑似重复复核队列"]
-  G --> DB[("统一试验数据库（规划中）")]
-  DB --> API["REST API（规划中）"]
+  G --> DB[("统一 SQLite 试验数据库（已实现）")]
+  DB --> API["REST API（已实现）"]
   DB --> MCP["Unified MCP（已实现）"]
   DB --> SK["Agent Skill（已实现）"]
   DB --> WEB["静态报告与监测看板（外部使用方）"]
@@ -347,7 +347,7 @@ ictrp:NCT07066098 ┘
 
 npm 包和源码部署是同一个 MCP 服务的两种安装方式，不是两套不同架构。当前 npm 的 latest 版本落后于仓库，推荐使用源码部署。
 
-**实现状态：** 本仓库已经提供 stdio MCP 服务和 Agent Skill。独立 REST API 与统一试验数据库仍属于架构目标，当前没有作为可部署组件交付。静态报告和监测看板属于外部使用方。
+**实现状态：** 本仓库已经提供 stdio MCP 服务和 Agent Skill。SQLite 存储、REST API、管理看板和 stdio MCP 已经可以部署。Supabase 和 Firebase 存储适配器仍在规划中，静态报告和监测看板可以通过 API 接入。
 
 ### 安装
 
