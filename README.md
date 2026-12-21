@@ -331,11 +331,11 @@ This project is a **stdio MCP service**. It is not a standalone HTTP API and has
 
 | Mode | Status | Best for | Notes |
 |---|---|---|---|
-| npm package + MCP client | **Recommended and supported** | Daily use and desktop agents | npm distributes the package, while the client starts `unified-trial-mcp serve` |
+| npm package + MCP client | **Older version only** | Only for testing 0.3.1 | The public registry still serves 0.3.1, which does not contain the current 0.5.0 code |
 | Local source + MCP client | **Supported** | Development and adapter changes | Run `npm install && npm run build`, then start `dist/src/cli/main.js serve` |
 | Container deployment | **Not provided yet** | Servers or team sharing | The repository has no Dockerfile, Compose file, or HTTP/SSE entrypoint, so it is not an out-of-the-box deployment mode |
 
-The npm and source options install the same MCP service. They are not two different architectures. npm is the recommended path.
+The npm and source options install the same MCP service. They are not two different architectures. The npm latest is behind the repository, so use the source deployment for now.
 
 ## Install
 
@@ -346,11 +346,11 @@ Node 22.5.0 and stops requiring `--experimental-sqlite` at 22.13.0. On anything 
 the service still starts and every other source keeps working — only the ChiCTR corpus
 reports `NEEDS_SETUP` (`NODE_SQLITE_UNAVAILABLE`) with the version to upgrade to.
 
-Published on npm, so it can be installed directly:
+The npm registry has an older `unified-trial-mcp@0.3.1`, while this repository is currently `0.5.0`. The current version has not been published to npm. Do not use the command below to deploy the current version:
 
 ```bash
-npm install -g unified-trial-mcp
-unified-trial-mcp doctor        # per-source diagnostics
+npm view unified-trial-mcp version       # should currently report 0.3.1
+# use the source deployment below for the current version
 ```
 
 Or build from source:
@@ -387,12 +387,13 @@ This example assumes a global npm install. For a source deployment, set `command
 
 ### Deploying to a fresh environment: three commands
 
-After installing the npm package, getting all three offline corpora in place takes three commands:
+After building the source checkout, getting all three offline corpora in place is:
 
 ```bash
-npm install -g unified-trial-mcp          # 1) install
+npm install                                  # 1) install dependencies
+npm run build                                # 2) build the current version
 
-unified-trial-mcp bootstrap               # 2) see the plan first (dry-run, touches nothing)
+./dist/src/cli/main.js bootstrap               # 2) see the plan first (dry-run, touches nothing)
 unified-trial-mcp bootstrap --apply       #    then run it
 
 unified-trial-mcp doctor                  # 3) re-check per-source status

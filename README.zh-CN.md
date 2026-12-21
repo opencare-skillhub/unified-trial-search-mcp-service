@@ -314,11 +314,11 @@ ictrp:NCT07066098 ┘
 
 | 模式 | 当前状态 | 适用场景 | 说明 |
 |---|---|---|---|
-| npm 包 + MCP 客户端 | **推荐，已支持** | 日常使用、桌面 Agent | npm 负责分发，客户端启动 `unified-trial-mcp serve` |
+| npm 包 + MCP 客户端 | **有旧版，当前版未发布** | 仅适合验证 0.3.1 | 公共 registry 的 `latest` 仍是 0.3.1，不包含本仓库当前的 0.5.0 |
 | 本地源码 + MCP 客户端 | **已支持** | 开发、调试、修改适配器 | `npm install && npm run build` 后启动 `dist/src/cli/main.js serve` |
 | 容器部署 | **暂未提供** | 服务器或团队共享 | 仓库没有 Dockerfile、Compose 或 HTTP/SSE 入口，不能宣称开箱支持 |
 
-npm 包和源码部署是同一个 MCP 服务的两种安装方式，不是两套不同架构。当前推荐先用 npm 包。
+npm 包和源码部署是同一个 MCP 服务的两种安装方式，不是两套不同架构。当前 npm 的 latest 版本落后于仓库，推荐使用源码部署。
 
 ### 安装
 
@@ -328,11 +328,11 @@ npm 包和源码部署是同一个 MCP 服务的两种安装方式，不是两�
 22.13.0 起不再需要 `--experimental-sqlite` 标志。在更低版本上服务仍能启动，其余来源照常可用，
 仅 ChiCTR 语料这一来源报 `NEEDS_SETUP`（`NODE_SQLITE_UNAVAILABLE`）并给出需升级到的版本。
 
-已发布到 npm，可直接安装：
+npm registry 中存在旧版 `unified-trial-mcp@0.3.1`，但当前仓库版本为 `0.5.0`，尚未发布到 npm。不要用下面的命令部署当前版本：
 
 ```bash
-npm install -g unified-trial-mcp
-unified-trial-mcp doctor        # 逐来源诊断
+npm view unified-trial-mcp version       # 当前 registry 版本应为 0.3.1
+# 当前版本请按下面的源码方式部署
 ```
 
 或从源码构建：
@@ -368,12 +368,13 @@ npm run build
 
 ### 新环境部署：三条命令
 
-装完 npm 包之后，把三个离线语料一次装齐并挂好，只剩三条命令：
+源码构建完成后，把三个离线语料一次装齐并挂好：
 
 ```bash
-npm install -g unified-trial-mcp          # 1) 安装
+npm install                                  # 1) 安装源码依赖
+npm run build                                # 2) 构建当前版本
 
-unified-trial-mcp bootstrap               # 2) 先看计划（dry-run，不动任何东西）
+./dist/src/cli/main.js bootstrap               # 2) 先看计划（dry-run，不动任何东西）
 unified-trial-mcp bootstrap --apply       #    确认无误后执行
 
 unified-trial-mcp doctor                  # 3) 复验逐来源状态
