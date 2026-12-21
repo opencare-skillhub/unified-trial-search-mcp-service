@@ -19,6 +19,8 @@ export async function serveHttpApi(options: ApiOptions): Promise<void> {
     if (req.headers.authorization?.startsWith('Bearer ') && sessions.has(req.headers.authorization.slice(7))) { /* dashboard session */ } else if (!(await authorized(req, options.apiKeyFile))) return json(res,401,{error:'API key required'});
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     if (req.method === 'GET' && url.pathname === '/v1/trials') return json(res,200,{records:repo.search(url.searchParams.get('q') ?? '', Number(url.searchParams.get('limit') ?? 50))});
+    if (req.method === 'GET' && url.pathname === '/v1/stats') return json(res,200,{total:repo.count(),bySource:repo.sourceCounts()});
+    if (req.method === 'GET' && url.pathname === '/v1/sync/runs') return json(res,200,{runs:repo.syncRuns(Number(url.searchParams.get('limit') ?? 20))});
     if (req.method === 'GET' && url.pathname.startsWith('/v1/trials/')) { const record=repo.get(decodeURIComponent(url.pathname.slice('/v1/trials/'.length))); return record ? json(res,200,record) : json(res,404,{error:'not found'}); }
     return json(res,404,{error:'not found'});
   });
