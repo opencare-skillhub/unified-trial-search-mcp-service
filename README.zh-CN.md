@@ -24,7 +24,32 @@
 | 日常运维、排障、数据截止日语义 | [docs/operations.md](docs/operations.md) |
 | 设计决策与边界（ADR） | [SPEC.md](SPEC.md) |
 
-![架构图：一个封闭的 MCP 工具面覆盖六个通道，由封闭来源注册表编排，返回逐来源的终态](docs/assets/architecture.svg)
+```mermaid
+flowchart TB
+  subgraph A["独立渠道组件"]
+    N["NCT"]
+    C["CDE"]
+    H["ChiCTR"]
+    V["Veeva CTV"]
+    W["CenterWatch"]
+    E["CTIS / ISRCTN"]
+    I["WHO ICTRP"]
+  end
+  A --> B["统一渠道调度器"]
+  B --> R["实时查询"]
+  B --> S["后台增量同步"]
+  B --> D["按需详情补全"]
+  R --> F["标准化与证据管理"]
+  S --> F
+  D --> F
+  F --> G["跨库实体归并"]
+  G --> Q["疑似重复复核队列"]
+  G --> DB[("统一试验数据库")]
+  DB --> API["REST API"]
+  DB --> MCP["Unified MCP"]
+  DB --> SK["Agent Skill"]
+  DB --> WEB["静态报告与监测看板"]
+```
 
 `doctor` 如实报告每个通道的状态 —— 且从不打印 Cookie：
 

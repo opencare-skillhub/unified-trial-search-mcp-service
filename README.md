@@ -26,7 +26,32 @@
 
 ![Architecture: one sealed MCP tool surface over six channels, orchestrated with a closed source registry and a per-source terminal state](docs/assets/architecture.svg)
 
-![Unified Trial Search architecture overview](docs/assets/unified-architecture-overview.png)
+```mermaid
+flowchart TB
+  subgraph A["Independent channel components"]
+    N["NCT"]
+    C["CDE"]
+    H["ChiCTR"]
+    V["Veeva CTV"]
+    W["CenterWatch"]
+    E["CTIS / ISRCTN"]
+    I["WHO ICTRP"]
+  end
+  A --> B["Unified channel orchestrator"]
+  B --> R["Real-time query"]
+  B --> S["Background incremental sync"]
+  B --> D["On-demand detail enrichment"]
+  R --> F["Normalization and evidence management"]
+  S --> F
+  D --> F
+  F --> G["Cross-registry entity resolution"]
+  G --> Q["Duplicate review queue"]
+  G --> DB[("Unified trial database")]
+  DB --> API["REST API"]
+  DB --> MCP["Unified MCP"]
+  DB --> SK["Agent Skill"]
+  DB --> WEB["Static reports and monitoring dashboards"]
+```
 
 `doctor` tells you the truth about every channel — and never prints a cookie:
 
